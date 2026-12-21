@@ -12,11 +12,6 @@
  *       ('2021–2026'), or an open one ('2026–present'). Verbatim string — use
  *       an en dash (–) for ranges. Omit when the date is unknown.
  *   - description: (optional) text shown below image in detail view
- *   - detailLayout: (optional) override auto AR-based layout in detail view
- *       'info-left'  — image right, info panel left
- *       'info-right' — image left, info panel right
- *       'info-below' — image top, info panel below
- *       omit for auto (determined by aspect ratio)
  *
  * cols/rows create the irregular mosaic — some items are 2x2, 1x2, 2x1, etc.
  * CSS Grid's `grid-auto-flow: dense` packs them tightly to fill gaps.

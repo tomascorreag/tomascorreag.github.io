@@ -43,6 +43,7 @@ function ensureObserver() {
     for (const entry of entries) {
       const h = managedHandlers.get(entry.target);
       if (!h) continue;
+      if (entry.target.isConnected) h.attached = true;
       // Plain viewport intersection — blind to CSS filters/transforms, so a
       // hover brightness can never flip this to paused.
       h.lastVisible = entry.isIntersecting;
@@ -67,9 +68,14 @@ function ensureObserver() {
 }
 
 function registerManagedElement(el, handler) {
-  // Prune disconnected elements (e.g. media from a closed detail view).
+  // Prune elements that were on the page and left it (e.g. media from a closed
+  // detail view). Ones not attached yet are kept: a view builds its whole tree
+  // detached, so its earlier videos are still disconnected when the next one
+  // registers.
   for (const old of managedElements) {
-    if (!old.isConnected) {
+    const h = managedHandlers.get(old);
+    if (old.isConnected) h.attached = true;
+    else if (h.attached) {
       mediaObserver?.unobserve(old);
       managedElements.delete(old);
     }
@@ -334,6 +340,39 @@ export function createMediaElement(relativePath, opts = {}) {
   }
   if (autoplay) registerManagedVideo(video, effectiveAutoplay);
   return video;
+}
+
+/**
+ * Tells the browser an image is now shown `cssWidth` px wide, so it can pick a
+ * larger srcset tier (a grid thumbnail opened as a detail view). Only grows:
+ * the bigger file is already cached when the slot shrinks back.
+ */
+export function growImageSizes(root, cssWidth) {
+  for (const source of root.querySelectorAll('picture source')) {
+    const w = Math.ceil(cssWidth);
+    if (w <= (parseFloat(source.dataset.sizesPx) || 0)) continue;
+    source.dataset.sizesPx = w;
+    source.sizes = `${w}px`;
+  }
+}
+
+/**
+ * Makes a document figure click-to-zoom. The whole <figure> is the pointer
+ * target (floated figures wrap text + a caption, so the bare <img> is an
+ * unreliable one); a visually hidden button carries keyboard and screen
+ * reader access. Its click bubbles to the figure, so there is one handler.
+ */
+export function makeFigureZoomable(fig, open) {
+  const media = fig.querySelector('img, video');
+  if (!media) return;
+  fig.classList.add('zoomable');
+  fig.addEventListener('click', () => open(media));
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'figure-zoom';
+  const label = media.getAttribute('alt') || fig.querySelector('figcaption')?.textContent;
+  btn.setAttribute('aria-label', label ? `Enlarge: ${label}` : 'Enlarge');
+  fig.appendChild(btn);
 }
 
 /**

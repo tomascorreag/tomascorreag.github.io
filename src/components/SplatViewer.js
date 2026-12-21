@@ -45,6 +45,15 @@ export class SplatViewer {
    * @param {Function} [opts.onError] - Called with error if loading fails
    */
   mount(container, url, opts = {}) {
+    try {
+      this._mount(container, url, opts);
+    } catch (err) {
+      this.destroy(); // no WebGL, bad config: don't leave a context behind
+      throw err;
+    }
+  }
+
+  _mount(container, url, opts) {
     const tier = getQualityTier();
     const { width, height } = container.getBoundingClientRect();
 
@@ -124,18 +133,21 @@ export class SplatViewer {
     // it fetches, decodes, and builds the GPU buffers internally.
     this.splatMesh = new SplatMesh({
       url,
-      maxSh: tier.maxSh,
       onLoad: () => {
         this.loaded = true;
         this.needsRender = true;
         if (!this.destroyed && opts.onLoad) opts.onLoad();
       },
-      onError: (err) => {
-        // Stops the "render until loaded" path — it would otherwise run every frame forever.
-        this.failed = true;
-        console.error('Gaussian splat load failed:', err);
-        if (!this.destroyed && opts.onError) opts.onError(err);
-      },
+    });
+    // Neither is a constructor option in Spark 0.1 (SplatMesh.d.ts): the SH
+    // limit is a property, and a failed load only rejects `initialized`.
+    this.splatMesh.maxSh = tier.maxSh;
+    this.splatMesh.initialized.catch((err) => {
+      if (this.destroyed) return;
+      // Stops the "render until loaded" path — it would otherwise run every frame forever.
+      this.failed = true;
+      console.error('Gaussian splat load failed:', err);
+      opts.onError?.(err);
     });
     this.scene.add(this.splatMesh);
 
@@ -162,8 +174,8 @@ export class SplatViewer {
     // three r182 it returns true exactly when it moved the camera (and fires
     // 'change'), so either signal marks the frame dirty. Until the splat
     // finishes loading we render unconditionally — Spark builds GPU buffers
-    // progressively and there's no change event for that.
-    const clock = new THREE.Clock();
+    // progressively and there's no change event for that. Spark updates its
+    // meshes itself from inside render(), so there's nothing to call here.
     const animate = () => {
       if (this.destroyed || this.failed) return;
       this.animFrameId = requestAnimationFrame(animate);
@@ -172,11 +184,6 @@ export class SplatViewer {
 
       if (moved || this.needsRender || !this.loaded) {
         this.needsRender = false;
-        // Spark needs the clock delta for internal animations
-        const delta = clock.getDelta();
-        if (this.splatMesh) {
-          this.splatMesh.update(this.renderer, this.camera, delta);
-        }
         this.renderer.render(this.scene, this.camera);
       }
     };

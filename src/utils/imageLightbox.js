@@ -21,6 +21,12 @@ const ANIM_MS = 300;      // keep in sync with .img-lightbox-overlay transition 
 // of the key press (so it can stop the event before a host view's own Escape).
 let activeClose = null;
 
+/** Closes the open lightbox, if any. Host views call it when they close or
+ *  swap content: the overlay lives on <body>, so it would outlive them. */
+export function closeImageLightbox() {
+  activeClose?.();
+}
+
 /** AR-preserved rect that fills the viewport minus a uniform margin. */
 function containRect(ar, vw, vh) {
   const cw = vw - MARGIN * 2;
@@ -134,26 +140,30 @@ export function openImageLightbox(firstImgEl) {
     // motion fades out in place instead.
     backdrop.style.opacity = '0';
     overlay.classList.remove('shown');
-    if (!prefersReducedMotion()) {
+    // A detached source (its view was swapped out) has no rect to fly back to.
+    if (!prefersReducedMotion() && imgEl.isConnected) {
       const back = imgEl.getBoundingClientRect();
       placeAt({ x: back.left, y: back.top, w: back.width, h: back.height });
     }
 
     const cleanup = () => {
-      overlay.removeEventListener('transitionend', cleanup);
       overlay.remove();
       backdrop.remove();
     };
-    overlay.addEventListener('transitionend', cleanup);
+    // Own transition only: the compare slider inside has transitions that bubble.
+    overlay.addEventListener('transitionend', (e) => { if (e.target === overlay) cleanup(); });
     setTimeout(cleanup, ANIM_MS + 50); // fallback if transitionend never fires
   }
 
   function onKey(e) {
-    if (gallery && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      // Capture phase: keep the host view (deck slides) from also navigating.
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // browser shortcuts (Alt+← = Back)
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       // A focused compare handle moves its line instead.
       if (e.target.closest?.('.compare-handle')) return;
+      // Capture phase: keep the host view (deck slides, mobile sheet) from
+      // navigating behind the zoom, whether or not there is a gallery to step.
       e.stopPropagation();
+      if (!gallery) return;
       e.preventDefault();
       step(e.key === 'ArrowLeft' ? -1 : 1);
       return;

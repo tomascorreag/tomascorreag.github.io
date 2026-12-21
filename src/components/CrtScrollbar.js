@@ -76,9 +76,10 @@ export function createCrtScrollbar(scrollEl, parentEl) {
   }
 
   function onPointerUp(e) {
-    thumb.releasePointerCapture?.(e.pointerId);
+    if (thumb.hasPointerCapture?.(e.pointerId)) thumb.releasePointerCapture(e.pointerId);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerUp);
     dragGeom = null;
     if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
   }
@@ -97,6 +98,7 @@ export function createCrtScrollbar(scrollEl, parentEl) {
     thumb.setPointerCapture?.(e.pointerId);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp); // the OS took the gesture
   }
 
   thumb.addEventListener('pointerdown', onPointerDown);
@@ -122,6 +124,7 @@ export function createCrtScrollbar(scrollEl, parentEl) {
       ro.disconnect();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       delayed.forEach(clearTimeout);
       if (raf) cancelAnimationFrame(raf);
       if (dragRaf) cancelAnimationFrame(dragRaf);

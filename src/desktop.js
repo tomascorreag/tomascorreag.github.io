@@ -24,7 +24,7 @@ import { PARTICLE_CONFIG } from './config/particles.js';
 import { deviceTier, getSaveData, prefersReducedMotion } from './config/device.js';
 import { CATEGORIES, GAMES, GENERAL_CONTENT, resolveSplat, variantsFor } from './config/content.js';
 import { ICONS as CONTACT_ICONS } from './config/icons.js';
-import { createMediaElement, createSpritesheetElement, createTitleArt, styleSpriteBanner, pauseManagedVideos, resumeManagedVideos, deferManagedVideo, releaseMedia, cloneMediaForZoom } from './utils/media.js';
+import { createMediaElement, createSpritesheetElement, createTitleArt, styleSpriteBanner, pauseManagedVideos, resumeManagedVideos, deferManagedVideo, releaseMedia, cloneMediaForZoom, growImageSizes, makeFigureZoomable } from './utils/media.js';
 import { parseMarkdown, applyInline, extractCtas, buildCtaRow } from './utils/markdown.js';
 import { galleryOf, slideMedia, revealSlide, mountMediaCompare, createZoomArrows } from './utils/galleryZoom.js';
 import { attachVideoControls } from './components/VideoControls.js';
@@ -512,23 +512,24 @@ function preloadThumbnails() {
   const images = Object.values(CATEGORIES).flat()
     // Landing banners render a live scene, not their still (LandingBanner.js).
     .filter((item) => item.type !== 'landing')
-    .map((item) => variantsFor(item.src))
-    .filter((variants) => variants?.kind === 'image');
+    .map((item) => ({ variants: variantsFor(item.src), cols: item.cols }))
+    .filter(({ variants }) => variants?.kind === 'image');
   if (images.length === 0) return;
 
   const startPreload = () => {
-    images.forEach((variants, i) => {
+    images.forEach(({ variants, cols }, i) => {
       // Stagger each fetch by 200ms to avoid a bandwidth stampede
       setTimeout(() => {
-        // Image srcsets carry several width tiers — warm the ~960w one
-        // (what a mosaic card actually renders) rather than the full-size
-        // candidate. Format: "url1 480w, url2 960w, url3 1920w".
+        // Image srcsets carry several width tiers — warm the one the grid cell
+        // will pick (same width math as its `sizes`), or the cell downloads a
+        // second file anyway. Format: "url1 480w, url2 960w, url3 1920w".
         const srcset = variants.sources[0]?.srcset || variants.fallback.url;
         const candidates = srcset.split(',').map((c) => {
           const [url, desc] = c.trim().split(/\s+/);
           return { url, w: parseInt(desc, 10) || Infinity };
         });
-        const pick = candidates.find((c) => c.w >= 960) || candidates[candidates.length - 1];
+        const need = (cellVw(cols) / 100) * window.innerWidth * window.devicePixelRatio;
+        const pick = candidates.find((c) => c.w >= need) || candidates[candidates.length - 1];
         // Creating an Image() triggers a standard fetch; the browser then
         // serves it from cache on the next request.
         const img = new Image();
@@ -551,15 +552,6 @@ function preloadThumbnails() {
 // Mosaic Grid
 // ============================================
 
-/**
- * Renders thumbnail items for a category into the mosaic grid.
- *
- * On first call, just populates and fades in.
- * On subsequent calls (category switch), fades out first, swaps content, fades back in.
- * The fade uses CSS opacity transition (300ms) — we await it with transitionend events.
- *
- * @param {string} category - Key from CATEGORIES ('General', '3D Tech', '3D Art')
- */
 const mosaicEl = document.getElementById('mosaic');
 let mosaicHasContent = false;
 let staggerTimeouts = [];
@@ -632,10 +624,34 @@ function setFrameDetailOpen(open) {
   crtScreen.querySelector('.mosaic-frame')?.classList.toggle('detail-open', open);
 }
 
-/** Empties the mosaic, unloading its videos first so they stop downloading. */
+/**
+ * Empties the mosaic, unloading its videos first so they stop downloading.
+ * Also drops what the old view left on the shared container: its scroll
+ * position, and article-mode, which teardownArticle keeps on so the article
+ * holds its layout while it fades out.
+ */
 function clearMosaic() {
   releaseMedia(mosaicEl);
   mosaicEl.innerHTML = '';
+  mosaicEl.classList.remove('article-mode');
+  mosaicEl.scrollTop = 0;
+}
+
+/**
+ * Upper bound of a grid cell's width in vw. The column count is fixed, so a
+ * column tops out at 55vw / (8 + 7*0.1) = 55/8.7 ≈ 6.3vw (less when the height
+ * fit wins). Overstating it makes the browser pick a needlessly large tier.
+ */
+const cellVw = (cols) => Math.min((cols || 1) * 6.3, 55);
+
+/** Transparent stretched button: focus, name and activation for a clickable
+ *  cell or card that can't be a <button> itself. See .mosaic-hit. */
+function createHitButton(label) {
+  const hit = document.createElement('button');
+  hit.type = 'button';
+  hit.className = 'mosaic-hit';
+  hit.setAttribute('aria-label', label);
+  return hit;
 }
 
 /* ── Mosaic geometry ────────────────────────────────────────────────────────
@@ -868,6 +884,12 @@ function applyDiagonalReveal(containerEl) {
   }, cleanupDelay);
 }
 
+/**
+ * Renders a category into the mosaic: thumbnails, or the CV text for General.
+ * With a view already up it fades out first, swaps the content, fades back in.
+ *
+ * @param {string} category - Key from CATEGORIES ('General', '3D Tech', '3D Art')
+ */
 async function renderMosaic(category) {
   const items = CATEGORIES[category];
   if (!items) return;
@@ -912,13 +934,9 @@ async function renderMosaic(category) {
       div.dataset.cols = item.cols;
       div.dataset.rows = item.rows;
 
-      // sizes hint — now exact rather than a guess, because the column count
-      // is fixed. Cell width tops out at 55vw / (8 + 7*0.1) = 55/8.7 ≈ 6.3vw
-      // (less when the height fit wins), so a card is at most cols × 6.3vw.
-      // Overstating this makes the browser pick a needlessly large srcset tier.
       const media = createMediaElement(item.src, {
         alt: item.alt,
-        sizes: `${Math.min((item.cols || 1) * 6.3, 55).toFixed(1)}vw`,
+        sizes: `${cellVw(item.cols).toFixed(1)}vw`,
       });
       if (!media) continue; // skip items with unresolved thumbnails
       // Drop the tile's placeholder fill once the media can paint, so
@@ -942,11 +960,7 @@ async function renderMosaic(category) {
       // making the cell itself a <button>: the open cell becomes the detail
       // view and gets the splat canvas + video control bar (buttons, range
       // input) appended, which is invalid inside a <button>. See .mosaic-hit.
-      const hit = document.createElement('button');
-      hit.type = 'button';
-      hit.className = 'mosaic-hit';
-      hit.setAttribute('aria-label', item.title || item.alt || `${category} ${index + 1}`);
-      div.appendChild(hit);
+      div.appendChild(createHitButton(item.title || item.alt || `${category} ${index + 1}`));
 
       mosaicEl.appendChild(div);
 
@@ -955,7 +969,8 @@ async function renderMosaic(category) {
       // route to openArticlePage — that's the Games full-page article view
       // (banner + crossfade), which skips the thumbnail FLIP entirely.
       div.addEventListener('click', (e) => {
-        if (activeDetail) return;
+        // gen: this grid is already fading out for another section.
+        if (activeDetail || gen !== renderGen) return;
         clearFocus();
         // detail === 0: activated by Enter/Space on .mosaic-hit (or .click()),
         // so closing the detail should hand focus back to this cell.
@@ -1109,9 +1124,16 @@ async function renderGames() {
 
     if (game.page) {
       card.classList.add('has-page');
+      // Before .game-info, so the links in it paint (and click) above it.
+      // Clicks on the text miss the button and bubble to the card instead.
+      const hit = createHitButton(game.title);
+      hit.dataset.gameId = game.id;
+      card.insertBefore(hit, info);
       card.addEventListener('click', (e) => {
-        if (e.target.closest('.game-link')) return;
-        openArticlePage(game, 'Games');
+        // gen: the list is already fading out for another section; opening
+        // now would leave the nav on that section and this article on screen.
+        if (e.target.closest('.game-link') || gen !== renderGen) return;
+        openArticlePage(game, 'Games', { keyboard: e.detail === 0 });
       });
     }
 
@@ -1136,13 +1158,14 @@ async function renderGames() {
  *
  * @param {Object} itemData - Content item with a `page` array
  * @param {string} returnTo - Category label to re-render on close ('Games', '3D Tech', etc.)
+ * @param {boolean} [opts.keyboard] - Opened with Enter/Space: focus returns to the card on close
  */
-async function openArticlePage(itemData, returnTo) {
+async function openArticlePage(itemData, returnTo, { keyboard = false } = {}) {
   if (activeArticle) return;
   const gen = ++renderGen;
   fadeOutDetail();
 
-  activeArticle = { data: itemData, returnTo, observer: null };
+  activeArticle = { data: itemData, returnTo, keyboard, observer: null };
   syncUrl();
   currentCategoryItems = [];
 
@@ -1157,7 +1180,6 @@ async function openArticlePage(itemData, returnTo) {
   clearMosaic();
   mosaicEl.classList.remove('general-mode', 'games-mode');
   mosaicEl.classList.add('article-mode');
-  mosaicEl.scrollTop = 0;
   // Text mode — see the games-mode note above.
   mosaicRows = 0;
   layoutMosaic();
@@ -1300,7 +1322,7 @@ function buildArticleNav() {
 async function closeArticlePage() {
   if (!activeArticle) return;
 
-  const { returnTo, observer } = activeArticle;
+  const { data, returnTo, keyboard, observer } = activeArticle;
   if (observer) observer.disconnect();
 
   // Drop the custom scrollbar as the article fades (re-mounted by the target
@@ -1317,13 +1339,13 @@ async function closeArticlePage() {
   if (gen !== renderGen) return;
 
   clearMosaic();
-  mosaicEl.classList.remove('article-mode');
   activeArticle = null;
   syncUrl();
 
   // Re-render the previous view
   if (returnTo === 'Games') {
     await renderGames();
+    if (keyboard) mosaicEl.querySelector(`[data-game-id="${CSS.escape(data.id)}"]`)?.focus();
   } else {
     await renderMosaic(returnTo);
   }
@@ -1404,6 +1426,7 @@ function renderGeneralContent() {
         const thumb = document.createElement('div');
         thumb.className = 'general-skill-thumb';
         thumb.appendChild(media);
+        thumb.appendChild(createHitButton(item.title || item.alt || skill.label));
         thumbsRow.appendChild(thumb);
 
         thumb.addEventListener('click', () => {
@@ -1443,11 +1466,13 @@ function renderGeneralContent() {
     for (const c of gc.contacts) {
       // Two kinds: link contacts (open a URL) and copy contacts (show text on hover)
       if (c.copyText) {
-        const item = document.createElement('div');
+        const item = document.createElement('button');
+        item.type = 'button';
         item.className = 'general-contact-item';
         item.setAttribute('aria-label', c.label);
+        item.title = `Copy ${c.label}`;
 
-        const icon = document.createElement('div');
+        const icon = document.createElement('span');
         icon.className = 'general-contact-icon';
         if (CONTACT_ICONS[c.platform]) {
           // innerHTML safe only because CONTACT_ICONS values are literal
@@ -1573,28 +1598,15 @@ function createDivider() {
 function getMediaAspectRatio(itemEl) {
   const media = itemEl.querySelector('img, video');
   if (!media) return 1;
-  if (media.tagName === 'VIDEO') return media.videoWidth / media.videoHeight || 1;
-  if (!media.complete || media.naturalWidth === 0) {
-    // Not decoded yet (e.g. a deep link opens the detail on page load): the
-    // width/height attributes from asset-dims.json already give the ratio.
-    const w = Number(media.getAttribute('width'));
-    const h = Number(media.getAttribute('height'));
-    return w && h ? w / h : 1;
-  }
-  return media.naturalWidth / media.naturalHeight;
+  const [nw, nh] = media.tagName === 'VIDEO'
+    ? [media.videoWidth, media.videoHeight]
+    : [media.naturalWidth, media.naturalHeight];
+  if (nw && nh) return nw / nh;
+  // Not loaded yet (e.g. a deep link opens the detail on page load): the
+  // width/height attributes from asset-dims.json already give the ratio.
+  return Number(media.getAttribute('width')) / Number(media.getAttribute('height')) || 1;
 }
 
-/**
- * Computes where the detail image + info panel should go, based on aspect ratio.
- *
- * This is the core of the new approach: instead of letting CSS layout
- * determine the target rect (which fights with FLIP), we calculate it
- * mathematically — like computing a camera's viewport rect in a game engine.
- *
- * @param {HTMLElement} itemEl - The .mosaic-item div (for AR)
- * @param {DOMRect} containerRect - The mosaic container's bounding rect
- * @returns {{ targetRect: {x,y,w,h}, infoSide: 'below'|'left'|'right' }}
- */
 // Height reserved for the detail nav bar (back + prev/next arrows), from the
 // grid's top. Mirrors .detail-nav in style.css: it starts 13px below the
 // frame's top, which is --mosaic-frame-pad above the grid, and is 2.5rem tall;
@@ -1606,9 +1618,18 @@ function detailNavHeight() {
   return Math.max(0, 13 - pad + 2.5 * rem) + 18;
 }
 
-// `prev` pins the portrait side (and, on a resize relayout, the aspect ratio
-// chosen at open); without it the side comes from the thumbnail's grid rect.
-function computeDetailLayout(itemEl, containerRect, itemData = {}, prev = null) {
+/**
+ * Computes where the detail image + info panel should go, based on aspect ratio.
+ * Calculated rather than measured from CSS layout, which fights with FLIP.
+ *
+ * @param {HTMLElement} itemEl - The .mosaic-item div (for AR)
+ * @param {DOMRect} containerRect - The mosaic container's bounding rect
+ * @param {object} [prev] - Pins the portrait side (and, on a resize relayout,
+ *   the aspect ratio chosen at open); without it the side comes from the
+ *   thumbnail's grid rect.
+ * @returns {{ targetRect: {x,y,w,h}, infoSide: 'below'|'left'|'right', ar: number }}
+ */
+function computeDetailLayout(itemEl, containerRect, prev = null) {
   const ar = prev?.ar ?? getMediaAspectRatio(itemEl);
   const navH = detailNavHeight();
   const cw = containerRect.width;
@@ -1617,24 +1638,8 @@ function computeDetailLayout(itemEl, containerRect, itemData = {}, prev = null) 
   let x, y, w, h, infoSide;
   y = navH;
 
-  const forced = itemData.detailLayout;
-
-  if (forced === 'info-left' || forced === 'info-right') {
-    // Portrait sizing — image on one side, info on the other
-    h = ch * 0.85;
-    w = h * ar;
-    if (w > cw * 0.5) { w = cw * 0.5; h = w / ar; }
-    if (forced === 'info-left') { x = cw - w; infoSide = 'left'; }
-    else                        { x = 0;      infoSide = 'right'; }
-  } else if (forced === 'info-below' || forced === 'below-split') {
-    // Landscape sizing — image on top, info below (or split below)
-    w = cw;
-    h = w / ar;
-    if (h > ch * 0.6) { h = ch * 0.6; w = h * ar; }
-    x = (cw - w) / 2;
-    infoSide = forced === 'below-split' ? 'below-split' : 'below';
-  } else if (ar > 1) {
-    // ---- Auto landscape: image at top (below nav), info below ----
+  if (ar > 1) {
+    // ---- Landscape: image at top (below nav), info below ----
     w = cw;
     h = w / ar;
     // Cap height at 60% of available space so info panel has room
@@ -1646,7 +1651,7 @@ function computeDetailLayout(itemEl, containerRect, itemData = {}, prev = null) 
     x = (cw - w) / 2;
     infoSide = 'below';
   } else {
-    // ---- Auto portrait: image on one side, info beside it ----
+    // ---- Portrait: image on one side, info beside it ----
     h = ch * 0.85;
     w = h * ar;
     // Cap width at 50% so info panel gets the other half
@@ -1737,6 +1742,7 @@ function enterDetailFullscreen() {
   itemEl.classList.add('detail-transitioning');
   void itemEl.offsetWidth; // force reflow so browser commits "from" state before animating
   setRect(itemEl, fsRect);
+  growImageSizes(itemEl, fsRect.w);
   if (prefersReducedMotion()) reducedFade(itemEl);
 
   const info = mosaicEl.querySelector('.detail-info');
@@ -1755,15 +1761,6 @@ function enterDetailFullscreen() {
   detailFullscreen = true;
 }
 
-/**
- * Returns from fullscreen back to the normal detail layout.
- */
-/**
- * Enters fullscreen for a gallery companion image (e.g. the side panel image
- * in a 'below-split' layout). Creates a temporary overlay div that FLIP-animates
- * from the image's current position to fill the container, then fades out the
- * info panel — mirroring the main-thumb fullscreen experience.
- */
 /**
  * Source (`from`) and fullscreen (`to`) rects for a gallery image, in the
  * scroll container's content space. Re-run on resize, since both move.
@@ -1794,6 +1791,10 @@ function galleryFullscreenRects(imgEl) {
   return { from, to };
 }
 
+/**
+ * Zooms an embedded article figure: a temporary overlay FLIP-animates from the
+ * figure's position to fill the container while the detail view fades out.
+ */
 function enterGalleryImageFullscreen(imgEl) {
   if (!activeDetail || detailFullscreen) return;
 
@@ -1907,6 +1908,31 @@ function destroyGalleryZoomExtras(opts) {
   if (activeDetail) activeDetail._galleryExtras = null;
 }
 
+/**
+ * Ends any zoom at once, without its fly-back: closeDetail and navigateDetail
+ * take the view over from here. Also sweeps up a zoom that was already flying
+ * back (Escape twice), whose overlay would otherwise sit on top of the grid.
+ */
+function resetDetailFullscreen() {
+  const { el: itemEl } = activeDetail;
+  detachMediaClickHandler();
+  if (activeDetail._galleryOverlay) {
+    destroyGalleryZoomExtras();
+    activeDetail._galleryOverlay = null;
+    activeDetail._galleryBackdrop = null;
+    activeDetail._galleryFromRect = null;
+    itemEl.style.opacity = '';
+  } else if (detailFullscreen) {
+    activeDetail._mainFsBackdrop = null;
+    if (itemEl._detailLayout) setRect(itemEl, itemEl._detailLayout.targetRect);
+    itemEl.classList.remove('detail-transitioning');
+  }
+  mosaicEl.querySelectorAll('.gallery-fs-overlay, .gallery-fs-backdrop').forEach((n) => n.remove());
+  mosaicEl.style.overflow = ''; // scroll lock from enterGalleryImageFullscreen
+  detailFullscreen = false;
+}
+
+/** Returns from fullscreen (main image or figure zoom) to the detail layout. */
 function exitDetailFullscreen() {
   if (!activeDetail || !detailFullscreen) return;
 
@@ -2076,8 +2102,9 @@ function openDetail(itemEl, itemData) {
   // Portrait side = which half of the fitted grid the thumbnail is in; decided
   // here because computeDetailLayout only sees the (wider) box.
   const leftHalf = itemRect.left + itemRect.width / 2 <= containerRect.left + containerRect.width / 2;
-  const layout = computeDetailLayout(itemEl, boxRect, itemData, { infoSide: leftHalf ? 'right' : 'left' });
+  const layout = computeDetailLayout(itemEl, boxRect, { infoSide: leftHalf ? 'right' : 'left' });
   const { targetRect } = layout;
+  growImageSizes(itemEl, targetRect.w); // the grid's `sizes` fits the small cell
   const shiftedRect = { ...targetRect, x: targetRect.x + offX, y: targetRect.y + offY };
 
   // Store layout on the element for closeDetail / navigateDetail / resize
@@ -2102,7 +2129,12 @@ function openDetail(itemEl, itemData) {
   // Fade out siblings (placeholder included — it fades to transparent)
   const allItems = mosaicEl.querySelectorAll('.mosaic-item');
   allItems.forEach(el => {
-    if (el !== itemEl) el.classList.add('fading-out');
+    if (el === itemEl) return;
+    // On a direct link the grid's entry reveal is still pending; it would beat
+    // .fading-out and flash the grid behind the opening piece.
+    el.classList.remove('reveal', 'revealed');
+    el.style.transitionDelay = '';
+    el.classList.add('fading-out');
   });
   // .fading-out is opacity:0 — the videos underneath still intersect the
   // viewport, so the offscreen manager (sans IO-v2) won't catch them.
@@ -2135,13 +2167,13 @@ function openDetail(itemEl, itemData) {
   if (activeDetail) activeDetail.compare = mountDetailCompare(itemEl, itemData);
 
   anim.onfinish = () => {
-    if (activeDetail?.sessionId === sessionId) expandDetailBox();
+    // Prev/next pressed mid-FLIP: navigateDetail is fading this piece out and
+    // builds the next one's panel; building this one too would stack them.
+    if (activeDetail?.sessionId !== sessionId || isNavigating) return;
+    expandDetailBox();
     buildDetailInfo(itemData, layout);
-    // Attach click-to-fullscreen on the media element
-    if (activeDetail?.sessionId === sessionId) {
-      attachMediaClickHandler(itemEl);
-      activeDetail.videoControls = mountDetailVideoControls(itemEl, itemData);
-    }
+    attachMediaClickHandler(itemEl);
+    activeDetail.videoControls = mountDetailVideoControls(itemEl, itemData);
 
     // If this is a splat item, mount the 3D viewer on top of the thumbnail
     if (itemData.type === 'splat' && itemData.splat?.file) {
@@ -2242,22 +2274,12 @@ function updateDetailNavButtons() {
 }
 
 /**
- * Creates and injects the detail info panel (title + description).
- * Positioned based on the layout computed by computeDetailLayout.
- *
- * Landscape: below the image, full container width.
- * Portrait: beside the image, filling the remaining horizontal space.
- *
- * @param {Object} itemData - Content data (title, description, etc.)
- * @param {Object} layout - From computeDetailLayout ({targetRect, infoSide})
- */
-/**
  * Renders an item's text body into a detail-info container.
  * `description` is the lead paragraph (same text shown on cards/mobile); when a
  * `page` exists it follows as full Markdown via parseMarkdown. So `page` should
  * NOT repeat the description — the renderer prepends it here.
  *
- * @param {HTMLElement} container - Where the body is appended (info or text column)
+ * @param {HTMLElement} container - Where the body is appended
  * @param {Object} itemData - Content data (page, description, ...)
  */
 function appendDetailBody(container, itemData) {
@@ -2284,16 +2306,7 @@ function appendDetailBody(container, itemData) {
     // and fades in as a whole, so reveal markdown blocks immediately —
     // otherwise .article-reveal keeps them at opacity: 0.
     body.querySelectorAll('.article-reveal').forEach(el => el.classList.add('revealed'));
-    // Make embedded images zoomable, mirroring the main thumbnail + gallery
-    // side-image fullscreen behaviour. Bind on the whole <figure> (not the bare
-    // <img>) so floated images with wrapping text + caption are a reliable hit
-    // target. Video figures zoom too (the overlay plays a time-synced copy).
-    body.querySelectorAll('.article-figure').forEach((fig) => {
-      const img = fig.querySelector('img, video');
-      if (!img) return;
-      fig.classList.add('zoomable');
-      fig.addEventListener('click', () => enterGalleryImageFullscreen(img));
-    });
+    body.querySelectorAll('.article-figure').forEach((fig) => makeFigureZoomable(fig, enterGalleryImageFullscreen));
     container.appendChild(body);
   } else if (itemData.description) {
     const p = document.createElement('p');
@@ -2311,7 +2324,7 @@ const DETAIL_GAP = 24;   // horizontal gap between image and wrapped text (px)
  * buildDetailInfo so a resize can re-run it on the live panel.
  */
 function positionDetailInfo(info, { targetRect, infoSide }, containerWidth) {
-  if (infoSide === 'below' || infoSide === 'below-split') {
+  if (infoSide === 'below') {
     // Landscape: pin the doc directly under the image at its natural height.
     info.style.top = `${targetRect.y + targetRect.h}px`;
     return;
@@ -2328,32 +2341,26 @@ function positionDetailInfo(info, { targetRect, infoSide }, containerWidth) {
   spacer.style.width = `${targetRect.w + DETAIL_GAP}px`;
 }
 
+/**
+ * Creates and injects the detail info panel (title + description + page).
+ * Landscape: below the image, full container width. Portrait: beside it.
+ *
+ * @param {Object} itemData - Content data (title, description, etc.)
+ * @param {Object} layout - From computeDetailLayout ({targetRect, infoSide})
+ */
 function buildDetailInfo(itemData, layout) {
   const { infoSide } = layout;
 
   const info = document.createElement('div');
-  const isBelow = infoSide === 'below' || infoSide === 'below-split';
-  info.className = `detail-info ${isBelow ? 'landscape' : 'portrait'}${infoSide === 'below-split' ? ' below-split' : ''}`;
+  const isBelow = infoSide === 'below';
+  info.className = `detail-info ${isBelow ? 'landscape' : 'portrait'}`;
 
-  if (infoSide === 'below-split') {
-    // Split layout: text on left, first gallery image filling the right column
-    const textCol = document.createElement('div');
-    textCol.className = 'detail-info-text';
-    if (itemData.title) {
-      const h2 = document.createElement('h2');
-      h2.textContent = itemData.title;
-      textCol.appendChild(h2);
-    }
-    appendDetailBody(textCol, itemData);
-    info.appendChild(textCol);
-  } else {
-    if (itemData.title) {
-      const h2 = document.createElement('h2');
-      h2.textContent = itemData.title;
-      info.appendChild(h2);
-    }
-    appendDetailBody(info, itemData);
+  if (itemData.title) {
+    const h2 = document.createElement('h2');
+    h2.textContent = itemData.title;
+    info.appendChild(h2);
   }
+  appendDetailBody(info, itemData);
 
   if (!isBelow) {
     // Portrait: image on one side, doc spanning the FULL width beneath it.
@@ -2410,7 +2417,7 @@ function expandDetailBox() {
  */
 function relayoutDetail() {
   if (!activeDetail) return;
-  const { el: itemEl, data } = activeDetail;
+  const { el: itemEl } = activeDetail;
   const layout = itemEl._detailLayout;
   if (!layout) return;
   if (!mosaicEl.classList.contains('detail-box')) {
@@ -2421,8 +2428,9 @@ function relayoutDetail() {
 
   const containerRect = mosaicEl.getBoundingClientRect();
   // In place: openDetail's onfinish closure holds this same object.
-  Object.assign(layout, computeDetailLayout(itemEl, containerRect, data, layout));
+  Object.assign(layout, computeDetailLayout(itemEl, containerRect, layout));
   const { targetRect } = layout;
+  growImageSizes(itemEl, targetRect.w);
 
   const info = mosaicEl.querySelector('.detail-info');
   if (info) positionDetailInfo(info, layout, containerRect.width);
@@ -2446,6 +2454,14 @@ function relayoutDetail() {
   }
 }
 
+/** Removes the info panel, unloading its videos so they stop downloading. */
+function removeDetailInfo() {
+  for (const info of mosaicEl.querySelectorAll('.detail-info')) {
+    releaseMedia(info);
+    info.remove();
+  }
+}
+
 /**
  * Closes the detail view, restoring the mosaic grid with reverse FLIP.
  *
@@ -2459,35 +2475,8 @@ function closeDetail(instant = false) {
 
   const { el: itemEl, viewer, placeholder } = activeDetail;
 
-  // Clean up fullscreen state if active — reset inline position back to
-  // targetRect so the reverse FLIP starts from the correct position.
-  if (detailFullscreen) {
-    detachMediaClickHandler();
-    if (activeDetail._galleryOverlay) {
-      destroyGalleryZoomExtras();
-      activeDetail._galleryOverlay.remove();
-      activeDetail._galleryBackdrop?.remove();
-      activeDetail._galleryOverlay = null;
-      activeDetail._galleryBackdrop = null;
-      activeDetail._galleryFromRect = null;
-      itemEl.style.opacity = '';
-    } else {
-      activeDetail._mainFsBackdrop?.remove();
-      activeDetail._mainFsBackdrop = null;
-      const layout = itemEl._detailLayout;
-      if (layout) {
-        const { targetRect } = layout;
-        itemEl.style.left = `${targetRect.x}px`;
-        itemEl.style.top = `${targetRect.y}px`;
-        itemEl.style.width = `${targetRect.w}px`;
-        itemEl.style.height = `${targetRect.h}px`;
-      }
-      itemEl.classList.remove('detail-transitioning');
-    }
-    detailFullscreen = false;
-  } else {
-    detachMediaClickHandler();
-  }
+  // Puts the item back on targetRect, so the reverse FLIP starts from there.
+  resetDetailFullscreen();
 
   // Destroy splat viewer before reversing the FLIP animation.
   // Must happen first so the WebGL canvas is removed before the
@@ -2510,8 +2499,7 @@ function closeDetail(instant = false) {
   isNavigating = false;
 
   // Remove detail info + nav bar, restore grid pointer events
-  const info = mosaicEl.querySelector('.detail-info');
-  if (info) info.remove();
+  removeDetailInfo();
   const nav = crtScreen.querySelector('.detail-nav');
   if (instant) nav?.remove();
   else fadeOutNavBar(nav);
@@ -2717,12 +2705,13 @@ async function switchToAndOpenDetail(category, itemIndex) {
   }
 }
 
-/** Drops an open article without its fade (the next render replaces the view). */
+/** Drops an open article. The next render fades it out and clears it, which is
+ *  also when .article-mode goes (clearMosaic): earlier, it would lose its
+ *  layout and jump mid-fade. */
 function teardownArticle() {
   if (!activeArticle) return;
   if (activeArticle.observer) activeArticle.observer.disconnect();
   crtScreen.querySelector('.detail-nav')?.remove();
-  mosaicEl.classList.remove('article-mode');
   activeArticle = null;
 }
 
@@ -2871,35 +2860,8 @@ async function navigateDetail(direction) {
   let ownSession = startSession;
 
   try {
-    // Reset fullscreen before navigating — restore targetRect so we
-    // cleanly hand off from the correct position.
-    if (detailFullscreen) {
-      detachMediaClickHandler();
-      if (activeDetail._galleryOverlay) {
-        destroyGalleryZoomExtras();
-        activeDetail._galleryOverlay.remove();
-        activeDetail._galleryBackdrop?.remove();
-        activeDetail._galleryOverlay = null;
-        activeDetail._galleryBackdrop = null;
-        activeDetail._galleryFromRect = null;
-        activeDetail.el.style.opacity = '';
-      } else {
-        activeDetail._mainFsBackdrop?.remove();
-        activeDetail._mainFsBackdrop = null;
-        const layout = activeDetail.el._detailLayout;
-        if (layout) {
-          const { targetRect } = layout;
-          activeDetail.el.style.left = `${targetRect.x}px`;
-          activeDetail.el.style.top = `${targetRect.y}px`;
-          activeDetail.el.style.width = `${targetRect.w}px`;
-          activeDetail.el.style.height = `${targetRect.h}px`;
-        }
-        activeDetail.el.classList.remove('detail-transitioning');
-      }
-      detailFullscreen = false;
-    } else {
-      detachMediaClickHandler();
-    }
+    // Hand off from the normal layout, not from a zoom.
+    resetDetailFullscreen();
 
     // Destroy current splat viewer before fading out
     destroySplatViewer(activeDetail.viewer);
@@ -2933,15 +2895,15 @@ async function navigateDetail(direction) {
     currentEl.style.height = '';
     delete currentEl._detailLayout;
 
-    // Remove old detail info
-    if (info) info.remove();
+    removeDetailInfo();
 
     // Compute layout for the new item before touching its classes. Navigating
     // before the open FLIP landed: grow to the full box first (see openDetail).
     // The old item has no layout anymore, so the relayout inside is a no-op.
     expandDetailBox();
     const containerRect = mosaicEl.getBoundingClientRect();
-    const layout = computeDetailLayout(nextEl, containerRect, nextData);
+    const layout = computeDetailLayout(nextEl, containerRect);
+    growImageSizes(nextEl, layout.targetRect.w);
 
     // Pull nextEl out of grid flow while still invisible (detail-fading = opacity:0),
     // THEN remove fading-out — it never appears at its grid position.
@@ -3019,6 +2981,8 @@ function closeDetailFromKeyboard(force = false) {
 document.addEventListener('keydown', (e) => {
   // Ignore when nav isn't ready yet (intro still playing)
   if (!navReady) return;
+  // Alt+← / Cmd+← are the browser's Back; no shortcut here uses a modifier.
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
 
   const key = e.key;
 
@@ -3061,10 +3025,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Enter/Space on a nav or cell button: let the native button activation
-  // fire its click handler. Handling it here too would run the action twice
-  // (or, with preventDefault, suppress the native click and diverge from it).
-  if ((key === 'Enter' || key === ' ') && e.target.closest?.('#nav-menu .nav-item, .mosaic-hit')) {
+  // Enter/Space on a focused button or link: let the native activation fire.
+  // Handling it here too would run the action twice (or, with preventDefault,
+  // suppress the native click and diverge from it).
+  if ((key === 'Enter' || key === ' ') && e.target.closest?.('button, a[href]')) {
     return;
   }
 
@@ -3134,15 +3098,9 @@ function showMosaic() {
  * - params.get('name') = "John"
  */
 const params = new URLSearchParams(window.location.search);
-const rawName = params.get('name');
-const username = rawName
-  ? rawName.trim().slice(0, 20)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
-  : null;
+// Not HTML-escaped: the terminal writes text nodes, so markup is inert there
+// and entities would show up literally ("O&#39;Brien").
+const username = params.get('name')?.trim().slice(0, 20);
 
 // ============================================
 // Initialize & Run

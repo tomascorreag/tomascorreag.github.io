@@ -101,7 +101,6 @@ export const ARBO_SPLASH = {
   loopSeconds: 40,
   // The game frames 1920×1080 out of a 1920×1302 canvas; the site banner is
   // 2:1, so we show 1920×960. `viewCenterY` slides that window (y-up).
-  canvas: [1920, 1302],
   view: [1920, 960],
   viewCenterY: 0,
 

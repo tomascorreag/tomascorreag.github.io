@@ -1,0 +1,209 @@
+import { test, expect } from '@playwright/test';
+import { trackErrors, openPiece, nav, tierWidth, keyPrevented } from './helpers.js';
+
+const ROUTES = ['#general', '#games', '#3d-tech', '#3d-art', '#games/arbo', '#games/paramo',
+  '#3d-tech/flesh', '#3d-tech/paint', '#3d-art/ardo', '#3d-art/frenesi'];
+for (const route of ROUTES) {
+  test(`route ${route} renders without errors`, async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto(`/${route}`);
+    await expect(page.locator('#mosaic.visible > *').first()).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('leaving a zoomed figure via the nav unlocks scrolling', async ({ page }) => {
+  await openPiece(page, '#3d-tech/ice');
+  await page.locator('.detail-info .article-figure img').first().click();
+  await expect(page.locator('.gallery-fs-overlay')).toBeVisible();
+  await nav(page, 'Games').click();
+  await expect(page.locator('.game-card').first()).toBeVisible();
+  await expect(page.locator('#mosaic')).toHaveCSS('overflow-y', 'auto');
+});
+
+test('next during the open animation leaves one info panel', async ({ page }) => {
+  await page.goto('/#3d-art');
+  await page.waitForTimeout(1500);
+  // Press → late in the 400 ms FLIP, so it lands inside navigateDetail's 250 ms fade.
+  // Seek instead of waiting for 250 ms: a slow frame could skip the whole window.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const cell = document.querySelectorAll('.mosaic-item')[1];
+    cell.querySelector('.mosaic-hit').click();
+    const t0 = performance.now();
+    const poll = () => {
+      const flip = cell.getAnimations().find((a) => !('transitionProperty' in a));
+      if (!flip) {
+        if (performance.now() - t0 > 3000) return reject(new Error(`no FLIP seen; cell class "${cell.className}"`));
+        return requestAnimationFrame(poll);
+      }
+      if (flip.currentTime < 250) flip.currentTime = 250;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      resolve();
+    };
+    poll();
+  }));
+  await page.waitForTimeout(1200);
+  await expect(page.locator('.detail-info')).toHaveCount(1);
+  await expect(page).toHaveURL(/#3d-art\/menpo$/);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(700);
+  await expect(page.locator('.detail-info')).toHaveCount(0);
+});
+
+test('opened image loads a file at least as wide as it is shown', async ({ page }) => {
+  await openPiece(page, '#3d-art/ardo');
+  const img = page.locator('.detail-active img');
+  const shown = () => img.evaluate((i) => ({ src: i.currentSrc, w: i.getBoundingClientRect().width * devicePixelRatio }));
+  const covers = async () => { const s = await shown(); return tierWidth(s.src) >= Math.min(s.w, 1920) - 1; };
+  await expect.poll(covers).toBe(true);
+  await img.click();
+  await page.waitForTimeout(600);
+  await expect.poll(covers).toBe(true);
+});
+
+test('video piece uses its real aspect before metadata loads', async ({ page }) => {
+  await page.route(/\.(mp4|webm)$/, (r) => r.abort());
+  await openPiece(page, '#3d-art/alt-realities');
+  const [shown, real] = await page.locator('.detail-active').evaluate((el) => {
+    const v = el.querySelector('video');
+    return [el.offsetWidth / el.offsetHeight, v.getAttribute('width') / v.getAttribute('height')];
+  });
+  expect(shown).toBeCloseTo(real, 1);
+});
+
+test('a game opens from the keyboard and focus comes back', async ({ page }) => {
+  await page.goto('/#games');
+  const open = page.getByRole('button', { name: 'ARBO: Arena Tactics' });
+  await open.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.article-page')).toBeVisible();
+  await expect(page).toHaveURL(/#games\/arbo$/);
+});
+
+test('game card links still work above the card button', async ({ page }) => {
+  await page.goto('/#games');
+  await expect(page.locator('.game-card').first()).toBeVisible();
+  await page.waitForTimeout(600);
+  const hit = await page.locator('.game-link').first().evaluate((a) => {
+    const r = a.getBoundingClientRect();
+    return a.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  expect(hit).toBe(true);
+});
+
+test('copy contacts are buttons', async ({ page }) => {
+  await page.goto('/#general');
+  const email = page.getByRole('button', { name: 'Email' });
+  await email.focus();
+  await page.keyboard.press('Enter');
+  await expect(email).toContainText('Copied!');
+});
+
+test('Alt+arrows are left to the browser', async ({ page }) => {
+  await page.goto('/#3d-art');
+  await page.waitForTimeout(1200);
+  expect(await keyPrevented(page, { key: 'ArrowLeft', altKey: true })).toBe(false);
+  expect(await keyPrevented(page, { key: 'ArrowRight' })).toBe(true);
+  await openPiece(page, '?x=1#3d-art/ardo');
+  expect(await keyPrevented(page, { key: 'ArrowRight', altKey: true })).toBe(false);
+  await expect(page).toHaveURL(/ardo$/);
+});
+
+test('grid stays hidden behind a direct-linked piece', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__maxSibling = 0;
+    const poll = () => {
+      if (document.querySelector('.detail-active')) {
+        for (const el of document.querySelectorAll('.mosaic-item.fading-out:not(.mosaic-placeholder)')) {
+          window.__maxSibling = Math.max(window.__maxSibling, Number(getComputedStyle(el).opacity));
+        }
+      }
+      requestAnimationFrame(poll);
+    };
+    requestAnimationFrame(poll);
+  });
+  await openPiece(page, '#3d-art/ardo');
+  await page.waitForTimeout(900);
+  expect(await page.evaluate(() => window.__maxSibling)).toBeLessThan(0.3);
+});
+
+test('an article keeps its layout while it fades out', async ({ page }) => {
+  await page.goto('/#games/arbo');
+  await expect(page.locator('#mosaic.visible .article-page')).toBeVisible();
+  await page.waitForTimeout(500);
+  const [before, during] = await page.evaluate(async () => {
+    const m = document.getElementById('mosaic');
+    m.scrollTop = 400;
+    const w = () => { const a = document.querySelector('.article-page'); return [a.offsetWidth, m.scrollTop]; };
+    const b = w();
+    document.querySelector('#nav-menu .nav-item[data-label="3D Art"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    return [b, w()];
+  });
+  expect(during).toEqual(before);
+  await expect(page.locator('.mosaic-item').first()).toBeVisible();
+  await expect(page.locator('#mosaic')).not.toHaveClass(/article-mode/);
+});
+
+test('clicking a game card while Games fades out is ignored', async ({ page }) => {
+  await page.goto('/#games');
+  await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible();
+  await page.evaluate(async () => {
+    const card = document.querySelector('.game-card.has-page');
+    document.querySelector('#nav-menu .nav-item[data-label="3D Art"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    card.click();
+  });
+  await expect(page.locator('.mosaic-item').first()).toBeVisible();
+  await expect(page.locator('.article-page')).toHaveCount(0);
+  await expect(page).toHaveURL(/#3d-art$/);
+});
+
+test('?name= is typed literally', async ({ page }) => {
+  await page.goto("/?name=O'Brien");
+  await expect(page.locator('#terminal')).toContainText("Wake up, O'Brien", { timeout: 20_000 });
+});
+
+test('scroll does not carry between sections', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await page.goto('/#games');
+  await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible();
+  await page.evaluate(() => { document.getElementById('mosaic').scrollTop = 9999; });
+  await nav(page, 'General').click();
+  await expect(page.locator('.general-content')).toBeVisible();
+  expect(await page.evaluate(() => document.getElementById('mosaic').scrollTop)).toBe(0);
+});
+
+test('double Escape from a zoom leaves nothing over the grid', async ({ page }) => {
+  await openPiece(page, '#3d-tech/ice');
+  await page.locator('.detail-info .article-figure img').first().click();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Escape');
+  expect(await page.locator('.gallery-fs-overlay').count()).toBe(0);
+});
+
+test('offscreen page videos stay paused, visible ones play', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'Windows WebKit build has no reliable media playback');
+  await openPiece(page, '#3d-tech/flesh');
+  await page.waitForTimeout(2500);
+  const state = () => page.evaluate(() => [...document.querySelectorAll('.detail-info video')].map((v) => {
+    const r = v.getBoundingClientRect();
+    return { off: r.top > innerHeight || r.bottom < 0, paused: v.paused };
+  }));
+  const top = await state();
+  expect(top.some((v) => v.off)).toBe(true);
+  expect(top.filter((v) => v.off).every((v) => v.paused)).toBe(true);
+  await page.evaluate(() => { const m = document.getElementById('mosaic'); m.scrollTop = m.scrollHeight; });
+  await expect.poll(async () => (await state()).filter((v) => !v.off).some((v) => !v.paused)).toBe(true);
+});
+
+test('closing a piece unloads its page videos', async ({ page }) => {
+  await openPiece(page, '#3d-tech/flesh');
+  await page.evaluate(() => { window.__v = [...document.querySelectorAll('.detail-info video')]; });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.__v.length > 1 && window.__v.every((v) => !v.querySelector('source[src]')))).toBe(true);
+});

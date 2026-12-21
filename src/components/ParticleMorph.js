@@ -432,8 +432,6 @@ export class ParticleMorph {
         y: startY,
         vx: (Math.random() - 0.5) * 4,
         vy: (Math.random() - 0.5) * 4,
-        sourceX: startX,
-        sourceY: startY,
         targetX,
         targetY,
         r: tCell.r,

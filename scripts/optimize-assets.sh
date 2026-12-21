@@ -71,7 +71,7 @@
 #   TIER_WIDTHS="480 960 1440"  Responsive tier widths (srcset)
 #   VID_MAX_W=1920         Video width cap
 #   VID_MAX_H=1080         Video height cap
-#   MP4_MAX_KBPS=8000      Source mp4 above this bitrate = master needing re-encode
+#   MP4_MAX_KBPS=10000     Source mp4 above this bitrate = master needing re-encode
 #
 # AVIF inversion guard: an AVIF tier that comes out larger than its WebP
 # sibling is deleted and gets a `<name>-<w>w.avif.skip` marker (AVIF browsers
@@ -80,6 +80,10 @@
 # no AVIF tiers would be left while WebP tiers exist — an AVIF srcset with
 # only the full-size file would make phones download it instead of a small
 # WebP tier. Delete a marker to retry.
+#
+# Tier guard: a tier (either format) that isn't smaller than its own full-size
+# file is deleted and marked `<name>-<w>w.<ext>.skip`. Pixel art and grain
+# resample to noisier, larger files; the full-size one is sharper and lighter.
 
 set -euo pipefail
 
@@ -402,6 +406,25 @@ check_avif_inversion() {
   done
 }
 
+# drop_oversized_tiers BASE — see "Tier guard" in the header.
+drop_oversized_tiers() {
+  local base="$1" ext tier t
+  for ext in webp avif; do
+    [[ -f "$base.$ext" ]] || continue
+    for tier in $TIER_WIDTHS; do
+      t="$base-${tier}w.$ext"
+      [[ -f "$t" ]] && (( $(file_size "$t") >= $(file_size "$base.$ext") )) || continue
+      echo "  IMG  ${t#"$ASSETS_DIR"/}  (not smaller than full size — deleting, marker: ${t##*/}.skip)"
+      if [[ "$DRY_RUN" == "1" ]]; then
+        echo "    [dry-run] rm $t && touch $t.skip"
+      else
+        rm -f "$t"
+        touch "$t.skip"
+      fi
+    done
+  done
+}
+
 # convert_image MASTER — MASTER is a file under MASTERS_DIR; outputs go to
 # the same relative path under ASSETS_DIR. The master is only read.
 convert_image() {
@@ -476,7 +499,9 @@ convert_image() {
       # generate near-duplicates of the full-size variant.
       if (( src_w > tier * 5 / 4 )); then
         local tier_webp="${base}-${tier}w.webp"
-        if needs_update "$src" "$tier_webp"; then
+        if [[ -f "${tier_webp}.skip" ]]; then
+          SKIPPED=$((SKIPPED + 1))
+        elif needs_update "$src" "$tier_webp"; then
           echo "  IMG  $src  ->  ${tier_webp##*/}"
           if encode_webp "$src" "$tier_webp" "$tier"; then
             IMG_CONVERTED=$((IMG_CONVERTED + 1))
@@ -502,6 +527,7 @@ convert_image() {
   fi
 
   [[ "$do_avif" == "1" ]] && check_avif_inversion "$base"
+  drop_oversized_tiers "$base"
   return 0
 }
 

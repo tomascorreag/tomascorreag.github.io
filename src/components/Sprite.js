@@ -63,15 +63,6 @@ export class Sprite {
   }
 
   /**
-   * Sets position and updates DOM
-   */
-  setPosition(x, y) {
-    this.x = x;
-    this.y = y;
-    this.updatePosition();
-  }
-
-  /**
    * Adds an event listener and tracks it for cleanup
    * Like subscribing to events in Unity - always track so you can unsubscribe
    *

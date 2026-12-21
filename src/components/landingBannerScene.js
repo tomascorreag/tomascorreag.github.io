@@ -223,9 +223,10 @@ export function mountLandingScene(root, { lite = false, managed = true } = {}) {
     edge.animate([{ strokeOpacity: 0.55 }, { strokeOpacity: 0.85 }], {
       duration: 6000, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out',
     }),
-    // 26.67 s per lap, as on the landing
+    // 26.67 s per lap, as on the landing. 800 steps = 30 updates/s: each one
+    // repaints the masked gradient, and 0.45° per step reads as continuous.
     shineSvg.animate([{ '--lb-shine-a': '0deg' }, { '--lb-shine-a': '360deg' }], {
-      duration: 26670, iterations: Infinity, easing: 'linear',
+      duration: 26670, iterations: Infinity, easing: 'steps(800)',
     }),
   ];
   if (managed) registerManagedAnimation(root, anims);

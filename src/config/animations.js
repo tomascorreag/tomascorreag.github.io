@@ -55,17 +55,10 @@ export const RABBIT_CONFIG = Object.freeze({
   },
 });
 
-// Cursor animation
-export const CURSOR_CONFIG = Object.freeze({
-  blinkDuration: 1000,  // ms - matches CSS blink animation
-});
-
 // General timing presets (for consistency across animations)
 export const TIMING = Object.freeze({
   fast: 150,
   normal: 300,
-  slow: 600,
-  verySlow: 1000,
 });
 
 // Mosaic grid transitions
@@ -85,14 +78,9 @@ export function injectCSSVariables() {
 
   // Rabbit config
   root.style.setProperty('--rabbit-scale', RABBIT_CONFIG.scale);
-  root.style.setProperty('--rabbit-width', `${RABBIT_CONFIG.width}px`);
-  root.style.setProperty('--rabbit-height', `${RABBIT_CONFIG.height}px`);
-  root.style.setProperty('--rabbit-spawn-duration', `${RABBIT_CONFIG.spawnDuration}ms`);
-  root.style.setProperty('--rabbit-jump-duration', `${RABBIT_CONFIG.jumpDuration}ms`);
   root.style.setProperty('--rabbit-jump-distance', `${RABBIT_CONFIG.jumpDistance}px`);
 
   // Timing presets
   root.style.setProperty('--timing-fast', `${TIMING.fast}ms`);
   root.style.setProperty('--timing-normal', `${TIMING.normal}ms`);
-  root.style.setProperty('--timing-slow', `${TIMING.slow}ms`);
 }

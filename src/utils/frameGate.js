@@ -53,8 +53,8 @@ const GAP_MS = 250;       // longer gaps are tab switches / stalled loops, not d
 let level = 0;            // index into LADDER
 let lastStamp = -1;       // rAF timestamp of the last sampled frame
 let vsync = 0;            // refresh-interval estimate (0 = not known yet)
-let minDelta = Infinity;  // smallest delta in the current window (→ vsync)
-let frames = 0;
+const deltas = [];        // frame times of the current window (→ vsync)
+let slower = 0;           // consecutive windows that look like a slower display
 let missed = 0;
 let cleanSince = 0;
 let holdUntil = 0;
@@ -67,6 +67,35 @@ function setLevel(next, now) {
   cleanSince = now;
 }
 
+/*
+ * Updates the refresh-interval estimate from one window's frame times. Uses the
+ * lower quartile, not the minimum: one short, jittery delta would otherwise set
+ * a refresh rate the display doesn't have.
+ *
+ * The estimate keeps the FASTEST rate seen. Taking each window at face value
+ * read a page stuck at a steady 30 fps as a clean 30 Hz display, so the cap
+ * lifted, the page choked again, and so on. Missed vsyncs always come in whole
+ * multiples of the interval, so a steady NON-integer ratio (144 → 60 Hz) can
+ * only be another display and is adopted. A move to an exact multiple (120 → 60)
+ * can't be told from overload; thumbnails then just stay capped.
+ */
+function updateVsync() {
+  deltas.sort((a, b) => a - b);
+  const q = deltas[deltas.length >> 2];
+  if (q < 4 || q > 60) return; // implausible
+  const ratio = q / vsync;
+  if (!vsync || ratio <= 1.1) {
+    vsync = q;
+    slower = 0;
+    return;
+  }
+  slower = Math.abs(ratio - Math.round(ratio)) > 0.15 ? slower + 1 : 0;
+  if (slower >= 4) {
+    vsync = q;
+    slower = 0;
+  }
+}
+
 // Called by every gate on every frame. rAF hands all callbacks of one frame
 // the same timestamp, so the first call per frame samples and the rest no-op.
 function sample(now) {
@@ -76,21 +105,18 @@ function sample(now) {
   lastStamp = now;
   if (first || d <= 0 || d > GAP_MS) return;
 
-  if (d < minDelta) minDelta = d;
+  deltas.push(d);
   // A delta of k refresh intervals means k − 1 vsyncs produced no frame.
   // Not counted while busy: those drops are the page's own motion (first
   // raster of a sliding card), which a lower thumbnail cap wouldn't fix, and
   // the busy cap already applies.
   if (vsync && d > vsync * 1.5 && now >= busyUntil) missed += Math.round(d / vsync) - 1;
 
-  if (++frames < WINDOW) return;
-  // Refresh rate = fastest frame of the window (re-estimated each window, so a
-  // move to another monitor is picked up). Ignore implausible values.
-  if (minDelta >= 4 && minDelta <= 60) vsync = minDelta;
+  if (deltas.length < WINDOW) return;
+  updateVsync();
   const m = missed;
-  frames = 0;
+  deltas.length = 0;
   missed = 0;
-  minDelta = Infinity;
   if (!vsync || now < holdUntil) return;
 
   if (m >= DROP_LIMIT) {
@@ -103,7 +129,7 @@ function sample(now) {
   }
 }
 
-/** Current governor cap in fps (Infinity = uncapped). For debugging. */
+/** Current governor cap in fps (Infinity = uncapped). For tests and debugging. */
 export function thumbnailCap() {
   return LADDER[level];
 }
@@ -145,6 +171,5 @@ export function createFrameGate(fps) {
     get throttled() {
       return interval > 1000 / fps + 1e-6;
     },
-    reset() { lastCell = -Infinity; },
   };
 }

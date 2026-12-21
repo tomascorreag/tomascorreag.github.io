@@ -248,7 +248,7 @@
   align-self: center;
   width: auto;
   max-width: 100%;
-  aspect-ratio: var(--media-ar, 16 / 9);
+  aspect-ratio: 16 / 9;
   overflow: hidden;
   background: transparent;
   border: 1px solid color-mix(in srgb, var(--text-primary) 35%, transparent);

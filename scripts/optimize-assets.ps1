@@ -5,8 +5,7 @@
 # guard, and the asset-dims.json manifest. Maintaining a behavioral twin in
 # PowerShell guaranteed drift (and it had already drifted — the old twin
 # would have re-encoded webms the optimizer deliberately deleted), so this
-# stub just runs the real thing through Git Bash — the same shell npm uses
-# on Windows (see .npmrc script-shell).
+# stub just runs the real thing through Git Bash.
 #
 # Usage:
 #   pwsh scripts/optimize-assets.ps1                 # defaults to src/assets
