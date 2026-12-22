@@ -149,6 +149,8 @@ export function attachVideoControls(video, container, opts = {}) {
     bar.classList.toggle('vc-visible');
     if (bar.classList.contains('vc-visible')) scheduleHide();
   };
+  // Also on 'play': the timer isn't armed while paused, so resuming has to arm
+  // it or the bar stays up for good.
   const onBarInteract = () => scheduleHide();
 
   // ---- wiring ----
@@ -173,6 +175,7 @@ export function attachVideoControls(video, container, opts = {}) {
   if (reveal === 'tap') {
     container.addEventListener('click', onContainerTap);
     bar.addEventListener('pointerdown', onBarInteract);
+    video.addEventListener('play', onBarInteract);
   }
 
   // The detail video has usually been playing since the grid, so metadata is
@@ -192,7 +195,8 @@ export function attachVideoControls(video, container, opts = {}) {
       video.removeEventListener('volumechange', syncMuteIcon);
       video.removeEventListener('loadedmetadata', syncDuration);
       video.removeEventListener('timeupdate', syncProgress);
-      if (reveal === 'tap') container.removeEventListener('click', onContainerTap);
+      video.removeEventListener('play', onBarInteract);
+      container.removeEventListener('click', onContainerTap);
       bar.remove();
       container.classList.remove('vc-host');
       // Load-bearing: the deck doc keeps its video mounted (and audible!)

@@ -47,6 +47,6 @@ function routeUrl(route) {
 }
 
 /** URL sync for the main site. Returns `sync()`; see historySync.js. */
-export function createUrlSync({ currentRoute, applyRoute }) {
-  return createHistorySync({ currentRoute, applyRoute, parse: () => parseRoute(), format: routeUrl }).sync;
+export function createUrlSync({ currentRoute, applyRoute, initial }) {
+  return createHistorySync({ currentRoute, applyRoute, parse: () => parseRoute(), format: routeUrl, initial }).sync;
 }

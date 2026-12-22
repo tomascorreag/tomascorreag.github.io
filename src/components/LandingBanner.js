@@ -29,9 +29,16 @@ export const LANDING_VIEW = [1500, 750];
  *   lite       small slots: every field at half resolution, 30 fps, the two
  *              flanks rendering on alternate frames (forced on for low-tier
  *              devices)
+ *   delay      ms to wait before a non-lazy scene loads (the deck's document
+ *              wipe: building the scene mid-wipe competes with it for frames)
+ *   onMounted  called once the scene is in; with managed:false its animations
+ *              are running at that point and the caller decides if they should
  */
 export function createLandingBanner(opts = {}) {
-  const { still, className = '', alt = '', sizes = '100vw', lazy = true, managed = true, lite = false } = opts;
+  const {
+    still, className = '', alt = '', sizes = '100vw', lazy = true, managed = true, lite = false,
+    delay = 0, onMounted,
+  } = opts;
   const root = document.createElement('div');
   root.className = `landing-banner${className ? ` ${className}` : ''}`;
   root.setAttribute('role', 'img');
@@ -51,11 +58,18 @@ export function createLandingBanner(opts = {}) {
   const liteMode = lite || deviceTier === 'low';
   const load = () => {
     import('./landingBannerScene.js')
-      .then((m) => m.mountLandingScene(root, { lite: liteMode, managed }))
+      .then((m) => {
+        // The view closed while the chunk was loading. A scene mounted now
+        // would never see itself attached, so it would never tear down.
+        if (!root.isConnected) return;
+        m.mountLandingScene(root, { lite: liteMode, managed });
+        onMounted?.();
+      })
       .catch(showStill);
   };
   if (!lazy) {
-    load();
+    if (delay) setTimeout(load, delay);
+    else load();
   } else {
     const io = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) {

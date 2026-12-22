@@ -47,28 +47,16 @@
    ============================================ */
 
 :root {
-  /* Era-specific palette colors */
+  /* Palette: green phosphor monitor */
   --terminal-green: #6cff6c;
   --terminal-bg: #0a0a0a;
-  --crt-cyan: #00d4ff;
-  --crt-magenta: #ff00ff;
-  --crt-bg: #0a0a12;
-  --xp-blue: #0054e3;
-  --xp-silver: #ece9d8;
-  --xp-bg: #3a6ea5;
-
-  /* Semantic variables - change based on active era */
   --text-primary: var(--terminal-green);
-  --text-secondary: color-mix(in srgb, var(--text-primary) 75%, transparent);
   --bg-primary: var(--terminal-bg);
   --glow-color: rgba(51, 255, 51, 0.5);
-  --accent: var(--terminal-green);
 
   /* Animation timing - centralized for consistency */
   --timing-fast: 150ms;
   --timing-normal: 300ms;
-  --timing-slow: 600ms;
-  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-in: cubic-bezier(0.42, 0, 1, 1);
 
@@ -80,36 +68,6 @@
   --z-deck: 1500;            /* portfolio deck + not-found panel */
   --z-lightbox: 2000;        /* image lightbox backdrop */
   --z-lightbox-image: 2001;  /* image lightbox overlay */
-}
-
-/* Era: Terminal (default) - green phosphor monitor aesthetic */
-[data-era="terminal"],
-:root {
-  --text-primary: var(--terminal-green);
-  --bg-primary: var(--terminal-bg);
-  --glow-color: rgba(51, 255, 51, 0.5);
-}
-
-/* Era: CRT/90s - early color CRT, synthwave hints */
-[data-era="crt"] {
-  --text-primary: var(--crt-cyan);
-  --bg-primary: var(--crt-bg);
-  --glow-color: rgba(0, 212, 255, 0.5);
-  --accent: var(--crt-magenta);
-}
-
-/* White terminal variant — used after rabbit→cursor morph */
-.terminal.white {
-  --text-primary: #ffffff;
-  --glow-color: rgba(255, 255, 255, 0.5);
-}
-
-/* Era: XP - Windows XP aesthetic */
-[data-era="xp"] {
-  --text-primary: #000;
-  --bg-primary: var(--xp-silver);
-  --glow-color: none;
-  --accent: var(--xp-blue);
 }
 
 *,
@@ -206,11 +164,9 @@ body {
  *
  * Reveal: hover on mouse (media query below), .vc-visible toggled by tap on
  * touch. The bar also stays up while paused (.vc-paused) and while any of its
- * controls hold keyboard focus (:focus-within) — a frozen frame with no
- * resume button is a dead end.
- *
- * Everything keys off --text-primary so the alternate CRT themes restyle
- * the bar for free.
+ * controls hold keyboard focus — a frozen frame with no resume button is a
+ * dead end. Keyboard focus only (:focus-visible): a tapped button keeps plain
+ * focus, and with :focus-within the bar never hid again after a tap.
  */
 .video-controls {
   position: absolute;
@@ -234,8 +190,13 @@ body {
 }
 
 .video-controls.vc-visible,
-.video-controls.vc-paused,
-.video-controls:focus-within {
+.video-controls.vc-paused {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* On its own: a browser without :has() drops the whole selector list. */
+.video-controls:has(:focus-visible) {
   opacity: 1;
   pointer-events: auto;
 }

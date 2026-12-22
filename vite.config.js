@@ -33,19 +33,16 @@ export default defineConfig({
     // the critical path for files that are rarely picked. Other assets keep
     // the default 4 KB rule (undefined = fall back to it).
     assetsInlineLimit: (filePath) => (filePath.includes('/thumbnails/') ? false : undefined),
-    minify: 'esbuild',
     cssCodeSplit: true,
     sourcemap: false,
     reportCompressedSize: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // Split Three.js + Spark into a named chunk. They're only imported from
         // the dynamically-loaded SplatViewer module, so this stays off the
         // initial bundle — naming just makes the chunk greppable in dist/.
-        manualChunks(id) {
-          if (id.includes('node_modules/three') || id.includes('node_modules/@sparkjsdev')) {
-            return 'splat-viewer-deps';
-          }
+        codeSplitting: {
+          groups: [{ name: 'splat-viewer-deps', test: /node_modules[\\/](three|@sparkjsdev)[\\/]/ }],
         },
       },
     },

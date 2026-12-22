@@ -137,6 +137,8 @@ html.mobile-mode {
   /* Protect the bottom from being smaller than the rabbit's natural block */
   overflow: hidden;
   transition: opacity 280ms ease;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .m-intro.fading {
@@ -397,6 +399,8 @@ html.mobile-mode {
   background: var(--bg);
   position: relative;
   z-index: 5;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .m-tab {
@@ -501,12 +505,12 @@ html.mobile-mode {
   border-radius: 3px;
 }
 
-/* Staggered fade-in for top-level children after a tab swap.
+/* Staggered fade-in for the cards / CV blocks after a tab swap.
  * `backwards` (not `forwards`): the hidden start state covers the stagger
  * delay, and once the animation ends nothing stays applied. A finished
  * `forwards` opacity/transform animation keeps a stacking context alive,
  * which would trap the media z-index opt-out under the scanlines. */
-.m-content > .m-fade {
+.m-content .m-fade {
   animation: m-fade-in 360ms var(--ease) backwards;
 }
 @keyframes m-fade-in {
@@ -1272,7 +1276,7 @@ html.mobile-mode {
 /* Deliberate animations stay (intro typing, cursor, rabbit idle/hops, hints).
  * Only slide offsets go: the sheet and content fade without moving. */
 @media (prefers-reduced-motion: reduce) {
-  .m-content > .m-fade { animation-name: m-fade-in-still; }
+  .m-content .m-fade { animation-name: m-fade-in-still; }
   .m-sheet { transition: opacity 280ms ease; }
   .m-sheet-entering, .m-sheet-exiting { transform: none; }
 }

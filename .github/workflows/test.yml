@@ -1,0 +1,51 @@
+name: UI tests
+
+# Separate from deploy.yml on purpose: a flaky browser test must not be able to
+# hold back a deploy. Runs before the merge, on dev and on pull requests.
+# Actions are pinned by SHA, see the note in deploy.yml.
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # One runner per engine: they'd compete for the same 4 cores.
+        include:
+          - engine: chromium
+            browser: chromium-headless-shell
+            projects: --project=unit --project=chromium --project=mobile-chromium
+          - engine: webkit
+            browser: webkit
+            projects: --project=webkit --project=mobile-webkit
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install browsers
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Build and test
+        run: npm test -- ${{ matrix.projects }}

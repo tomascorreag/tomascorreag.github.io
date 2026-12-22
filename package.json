@@ -10,11 +10,14 @@
     "check-links": "node scripts/check-portfolio-links.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
     "preview": "vite preview",
+    "test": "npm run build && playwright test",
+    "test:ui": "playwright test --ui",
     "optimize-assets": "bash scripts/optimize-assets.sh",
     "optimize-assets:dry": "bash -c \"DRY_RUN=1 bash scripts/optimize-assets.sh\""
   },
   "devDependencies": {
-    "vite": "^5.4.0"
+    "@playwright/test": "^1.66.1",
+    "vite": "^8.4.5"
   },
   "dependencies": {
     "@sparkjsdev/spark": "^0.1.10",

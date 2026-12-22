@@ -874,6 +874,7 @@ export function createParallaxBanner(scene, opts = {}) {
     updatePointer(dt, false);
 
     acc = Math.min(acc + dt, STEP * MAX_STEPS);
+    if (acc < STEP) return; // no particle moved: the canvases are still right
     while (acc >= STEP) {
       acc -= STEP;
       frame++;

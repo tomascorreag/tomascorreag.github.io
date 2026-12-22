@@ -66,6 +66,10 @@
   flex-direction: column-reverse;
   /* Reverses visual order: last child on top */
   align-items: flex-start;
+
+  /* On the wrapper, not .terminal: the error fallbacks stay copyable */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* ============================================
@@ -128,11 +132,7 @@
 .rabbit {
   /*
    * Frame position formula: --frame-N = -((N - 1) * 32)px
-   * Define key frames as variables for easy reference
    */
-  --frame-1: 0px;
-  --frame-2: -32px;
-  --frame-10: -288px;
   --frame-17: -512px;
 
   position: relative;
@@ -556,6 +556,8 @@
   background-color: var(--bg-primary);
   gap: 0.5em;
   text-shadow: 0 0 10px var(--text-primary);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .nav-item {
@@ -1051,6 +1053,7 @@
   border-radius: 8px;
   background: var(--text-primary);
   pointer-events: auto;
+  touch-action: none; /* a touch drag moves the thumb, not the page */
   cursor: grab;
   /* A bit more glow than the native version's single 8px shadow. */
   box-shadow:
@@ -1715,19 +1718,17 @@
 .nav-item:focus-visible,
 .detail-nav button:focus-visible,
 .game-link:focus-visible,
-.game-card:focus-visible,
 .general-contact-link:focus-visible,
-.general-contact-item:focus-visible,
-.general-skill-thumb:focus-visible {
+.general-contact-item:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
-/* Button reset so .nav-item renders the same as the <div> it used to be.
+/* Button reset so these render the same as the <div>s they used to be.
  * :where() keeps specificity at 0, so every existing .nav-item rule (padding,
  * background, selected state) still wins over it; it only cancels the UA
  * button defaults. */
-:where(button.nav-item) {
+:where(button.nav-item, button.general-contact-item) {
   appearance: none;
   margin: 0;
   padding: 0;
@@ -1747,8 +1748,8 @@
  * can't live inside a <button>. Each cell instead gets a transparent
  * stretched <button class="mosaic-hit"> on top for focus, name and
  * activation. Zero-specificity anchor so .detail-active's position:absolute
- * still wins. */
-:where(.mosaic-item) {
+ * still wins. Game cards (which hold links) and the General thumbs do the same. */
+:where(.mosaic-item, .game-card, .general-skill-thumb) {
   position: relative;
 }
 
@@ -1780,22 +1781,6 @@
 /* ============================================
    Detail View Enhancements
    ============================================ */
-
-/* Below-split layout: text left, companion image right */
-.detail-info.below-split {
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 1.5rem;
-  overflow: hidden;
-}
-
-.detail-info-text {
-  flex: 1;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--text-primary) transparent;
-}
 
 /* Invisible hit-area covering the full mosaic — clicking outside the image exits fullscreen */
 .gallery-fs-backdrop {

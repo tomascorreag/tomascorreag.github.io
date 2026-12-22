@@ -142,7 +142,10 @@ export const PAGE_ALIASES = {
  * Unknown ids are skipped with a warning rather than failing the whole page.
  */
 export function resolvePage(slug) {
-  const page = PORTFOLIO_PAGES[PAGE_ALIASES[slug] ?? slug];
+  const lookup = (s) => PORTFOLIO_PAGES[PAGE_ALIASES[s] ?? s];
+  // Retyped or pasted from an email, a link can gain capitals or a trailing
+  // "." or ")". Only tried once the exact slug has missed.
+  const page = lookup(slug) ?? lookup(slug.toLowerCase().replace(/[^a-z0-9]/g, ''));
   if (!page) return null;
 
   const slides = [];

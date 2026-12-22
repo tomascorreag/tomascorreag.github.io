@@ -33,11 +33,11 @@ import { resolvePage } from '../config/portfolio.js';
 // and loads it alongside the dynamic import (same pattern as mobile.css).
 import '../article.css'; // shared .article-* markdown styles
 import './portfolio-deck.css';
-import { createMediaElement, createSpritesheetElement, createTitleArt, styleSpriteBanner } from '../utils/media.js';
+import { createMediaElement, createSpritesheetElement, createTitleArt, makeFigureZoomable, releaseMedia, styleSpriteBanner } from '../utils/media.js';
 import { createParallaxBanner } from './ParallaxBanner.js';
 import { createLandingBanner, LANDING_VIEW } from './LandingBanner.js';
 import { parseMarkdown, applyInline, extractCtas, buildCtaRow } from '../utils/markdown.js';
-import { openImageLightbox } from '../utils/imageLightbox.js';
+import { openImageLightbox, closeImageLightbox } from '../utils/imageLightbox.js';
 import { ICONS } from '../config/icons.js';
 import { deviceTier, prefersReducedMotion, getSaveData } from '../config/device.js';
 import { attachVideoControls } from './VideoControls.js';
@@ -49,6 +49,9 @@ import { markBusy } from '../utils/frameGate.js';
 // fades (portfolio-deck.css media query) but has no slide to wait out.
 const noAnim = deviceTier === 'low';
 const reduceMotion = prefersReducedMotion() || noAnim;
+
+// Document open/close sweep; keep in sync with .deck-doc-overlay/.deck-doc-wipe CSS.
+const WIPE_MS = 460;
 
 // URL of the normal site = current path minus the `?p=` query. On the user
 // site that's just "/", but using pathname keeps it correct under a subpath.
@@ -84,7 +87,7 @@ function el(tag, opts = {}, children = []) {
  * thumbnails, splat thumbnails) goes through createMediaElement. Returns null
  * if neither is available, so callers can render a fallback.
  */
-function buildItemMedia(item, { className = '', alt = item.title || '', lazy = true, sizes, video, managed = true, bannerScale } = {}) {
+function buildItemMedia(item, { className = '', alt = item.title || '', lazy = true, sizes, video, managed = true, bannerScale, delay, onMounted } = {}) {
   if (item.type === 'spritesheet' && item.spritesheet) {
     return createSpritesheetElement(item.spritesheet, { className, alt, responsive: true, managed, bannerScale });
   }
@@ -92,7 +95,7 @@ function buildItemMedia(item, { className = '', alt = item.title || '', lazy = t
     return createParallaxBanner(item.parallax, { className, alt, lazy, sizes, managed });
   }
   if (item.type === 'landing') {
-    return createLandingBanner({ still: item.src, className, alt, lazy, sizes, managed });
+    return createLandingBanner({ still: item.src, className, alt, lazy, sizes, managed, delay, onMounted });
   }
   if (item.src) {
     return createMediaElement(item.src, { className, alt, lazy, sizes, video });
@@ -149,11 +152,11 @@ function measureMediaBox(box) {
   const cs = getComputedStyle(card);
   const bs = getComputedStyle(box);
   // CSS clamps card width to --card-max (a sane cap that keeps the wide pixel-art
-  // title banners from sprawling on big screens). But for a stretchable image/video
-  // piece that cap can be SMALLER than the height-driven fill width, which pins
-  // the card narrow and letterboxes square/tall art top & bottom. Lift the cap for
-  // those (applyMediaBox); fixed pixel-art (spritesheet) cards keep it.
-  const stretches = !!box.querySelector('img, video');
+  // title banners from sprawling on big screens). But for anything else that cap
+  // can be SMALLER than the height-driven fill width, which pins the card narrow.
+  // Lift it for those (applyMediaBox); fixed pixel-art (spritesheet) cards keep
+  // it. By type, not by looking for an <img>: the live map scene has none.
+  const stretches = !box.dataset.fixed;
 
   // Layout sizes (client/offset) ignore the slide's transform scale.
   const slotW = slide.clientWidth - px(ss.paddingLeft) - px(ss.paddingRight);
@@ -221,6 +224,7 @@ function applyMediaAspect(box, item, mediaEl) {
   };
 
   if (item.type === 'spritesheet') {
+    box.dataset.fixed = '1'; // keeps the --card-max cap, see measureMediaBox
     const fa = item.spritesheet?.frameAspect;
     if (fa) {
       const [w, h] = fa.split('/').map((n) => parseFloat(n));
@@ -292,7 +296,7 @@ function buildDocument(item) {
 
   // bannerScale: same detail-banner sizing as desktop's article view (the
   // deck cards stay full width).
-  const banner = buildItemMedia(item, { className: 'article-banner', lazy: false, sizes: DOC_SIZES, bannerScale: item.spritesheet?.bannerScale });
+  const banner = buildItemMedia(item, { className: 'article-banner', lazy: false, sizes: DOC_SIZES, bannerScale: item.spritesheet?.bannerScale, delay: reduceMotion ? 0 : WIPE_MS });
   if (banner) {
     const bannerWrap = el('div', { class: 'article-banner-wrap' }, banner);
     // Pixel-art sprite titles must not get the .article-page CRT blur/filter —
@@ -337,14 +341,7 @@ function buildDocument(item) {
       ctaArt: () => createTitleArt(item.spritesheet),
     }));
     // Embedded images are click-to-zoom, mirroring the desktop detail view.
-    // Bind the whole <figure> (floated images wrap text + a caption, so the bare
-    // <img> is an unreliable hit target). Video figures zoom too.
-    body.querySelectorAll('.article-figure').forEach((fig) => {
-      const img = fig.querySelector('img, video');
-      if (!img) return;
-      fig.classList.add('zoomable');
-      fig.addEventListener('click', () => openImageLightbox(img));
-    });
+    body.querySelectorAll('.article-figure').forEach((fig) => makeFigureZoomable(fig, openImageLightbox));
     page.appendChild(body);
   }
 
@@ -355,8 +352,9 @@ function buildDocument(item) {
  * The compact card shown on a slide. Clicking (or Enter/Space) calls onOpen.
  * The small type label comes from the item's optional `kindLabel` (e.g.
  * 'FILM', 'ARTIFACT'), falling back to GAME/3D by `kind`.
+ * `onMediaMounted` fires if the media only starts later (the live map scene).
  */
-function buildCard(entry, indexLabel, onOpen) {
+function buildCard(entry, indexLabel, onOpen, onMediaMounted) {
   const { item, kind } = entry;
   const blurb = item.description || '';
 
@@ -371,6 +369,7 @@ function buildCard(entry, indexLabel, onOpen) {
     sizes: CARD_SIZES,
     video: { autoplay: false },
     managed: false, // same reason, for the Páramo sprite loop
+    onMounted: onMediaMounted,
   });
   const mediaBox = el('div', { class: 'deck-card-media' }, media || el('div', { class: 'deck-card-media-fallback' }));
   applyMediaAspect(mediaBox, item, media);
@@ -458,9 +457,9 @@ function applyHeadMeta(title) {
 
 /**
  * Mounts the deck for `slug`. Returns a `{ destroy }` handle.
- * `opts.isMobile` only tunes minor affordances; layout is CSS-driven.
+ * Layout is CSS-driven, so desktop and mobile mount the same thing.
  */
-export function mountDeck(slug, { isMobile = false } = {}) {
+export function mountDeck(slug) {
   const page = resolvePage(slug);
   applyHeadMeta(page?.title);
   if (!page) return renderNotFound(slug);
@@ -472,7 +471,7 @@ export function mountDeck(slug, { isMobile = false } = {}) {
   let docReveal = null;   // scroll-reveal observer for the open doc
 
   // ── Scaffold ──
-  const deck = el('div', { class: `deck${noAnim ? ' no-anim' : ''}${isMobile ? ' is-mobile' : ''}` });
+  const deck = el('div', { class: `deck${noAnim ? ' no-anim' : ''}` });
 
   // `crt-effects` gets the deck's copy of the CRT glow/RGB-split rule in
   // portfolio-deck.css (style.css isn't loaded on mobile); it mirrors the
@@ -515,7 +514,7 @@ export function mountDeck(slug, { isMobile = false } = {}) {
     docContent,
   ]);
   // Closed overlay: out of the tab order and the a11y tree (it only fades
-  // visually; its last document stays mounted).
+  // visually; its document stays mounted until the wipe is over).
   overlay.inert = true;
 
   // Screen-reader announcement of the current slide ("2 of 6: Páramo").
@@ -528,7 +527,11 @@ export function mountDeck(slug, { isMobile = false } = {}) {
 
   // ── Build slides ──
   page.slides.forEach((entry, i) => {
-    const card = buildCard(entry, `${pad2(i + 1)} / ${pad2(page.slides.length)}`, () => activate(i));
+    const card = buildCard(entry, `${pad2(i + 1)} / ${pad2(page.slides.length)}`, () => activate(i), () => {
+      // A scene that mounts late starts running wherever it is. Mid-slide,
+      // the pending playTimer settles it instead.
+      if (!playTimer) applySlideMedia();
+    });
     track.appendChild(el('div', { class: 'deck-slide' }, card));
   });
   if (page.outro) track.appendChild(buildOutroSlide());
@@ -753,7 +756,6 @@ export function mountDeck(slug, { isMobile = false } = {}) {
   // Light the scanline for the length of the clip-path sweep, then let it
   // fade out (the .lit class only controls opacity; `top` is driven by
   // .at-bottom so the line stays glued to the clip edge either direction).
-  const WIPE_MS = 460; // keep in sync with .deck-doc-overlay/.deck-doc-wipe CSS
   let wipeTimer = null;
   function flashWipe() {
     clearTimeout(wipeTimer);
@@ -777,18 +779,28 @@ export function mountDeck(slug, { isMobile = false } = {}) {
   let urlSync = null; // created after the opening view is up (see bottom)
   const syncUrl = () => urlSync?.sync();
 
+  /** Unmounts the document: its videos, scenes and observers stop with it. */
+  let docClearTimer = null;
+  function clearDoc() {
+    clearTimeout(docClearTimer);
+    docControls?.destroy();
+    docControls = null;
+    docReveal?.disconnect();
+    docReveal = null;
+    releaseMedia(docContent);
+    docContent.replaceChildren();
+  }
+
   function openDoc(i) {
     const entry = page.slides[i];
     if (!entry) return;
     cancelWarm();
+    closeImageLightbox(); // Forward/Back between documents with a zoom open
+    clearDoc();
     openIndex = i;
-    docControls?.destroy(); // stale bar from a previously opened doc
-    docControls = null;
     docContent.replaceChildren(buildDocument(entry.item));
     // Same scroll reveal as the main site's article pages, replaying both
     // ways. The overlay is the scroll container.
-    docReveal?.disconnect();
-    docReveal = null;
     if (noAnim) revealAll(docContent);
     else docReveal = observeScrollReveal(docContent, overlay);
     if (entry.item.hasAudio) {
@@ -829,16 +841,18 @@ export function mountDeck(slug, { isMobile = false } = {}) {
 
   function closeDoc() {
     if (!docOpen) return;
-    // closeDoc only hides the overlay — the doc stays mounted behind it
-    // (openDoc rebuilds the content anyway). Stop its videos: an invisible
-    // autoplaying loop keeps a decode pipeline alive indefinitely. Clearing
-    // autoplay also stops late-arriving data from restarting them.
+    closeImageLightbox(); // Back closes the document from under an open zoom
+    // Freeze its videos for the wipe, then unmount it. Hiding alone isn't
+    // enough: under reduced motion the overlay only fades (no clip-path), so
+    // the media manager still counts everything in it as on screen.
+    // Clearing autoplay stops late-arriving data from restarting a video.
     docContent.querySelectorAll('video').forEach((v) => {
       v.autoplay = false;
       v.pause();
     });
     docControls?.destroy();
     docControls = null;
+    docClearTimer = setTimeout(clearDoc, WIPE_MS + 40);
     flashWipe();
     wipe.classList.remove('at-bottom'); // edge rides bottom → top — same wipe, reversed
     behindDoc.forEach((n) => { n.inert = false; });
@@ -855,6 +869,7 @@ export function mountDeck(slug, { isMobile = false } = {}) {
 
   // ── Keyboard ──
   function onKey(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // browser shortcuts (Alt+← = Back)
     if (docOpen) {
       if (e.key === 'Escape') { e.preventDefault(); closeDoc(); }
       return; // let arrows scroll the document
@@ -977,10 +992,9 @@ export function mountDeck(slug, { isMobile = false } = {}) {
       document.fonts?.removeEventListener('loadingdone', settle);
       clearTimeout(wipeTimer);
       pauseSlideMedia();
-      docControls?.destroy();
+      clearDoc();
       document.removeEventListener('visibilitychange', onVisibility);
       urlSync?.dispose();
-      docReveal?.disconnect();
       window.removeEventListener('keydown', onKey);
       deck.remove();
     },

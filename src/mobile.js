@@ -31,12 +31,13 @@ import {
   createMediaElement,
   createSpritesheetElement,
   createTitleArt,
+  makeFigureZoomable,
   pauseManagedVideos,
   releaseMedia,
   resumeManagedVideos,
 } from './utils/media.js';
 import { applyInline, parseMarkdown } from './utils/markdown.js';
-import { openImageLightbox } from './utils/imageLightbox.js';
+import { openImageLightbox, closeImageLightbox } from './utils/imageLightbox.js';
 import { mountMediaCompare } from './utils/galleryZoom.js';
 import { attachVideoControls } from './components/VideoControls.js';
 import { createParallaxBanner } from './components/ParallaxBanner.js';
@@ -49,7 +50,6 @@ import { parseRoute, findItemIndex, createUrlSync } from './utils/route.js';
 // ---------------------------------------------------------------------------
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const isVideoSrc = (src) => typeof src === 'string' && /\.(mp4|webm|mov|m4v)$/i.test(src);
 
 // Unload videos in a subtree about to be discarded and drop them from the
 // media manager's registry (otherwise held until the next registration).
@@ -113,7 +113,9 @@ const TABS = [
 let appEl = null;
 let contentEl = null;
 let tabButtons = [];
-let activeTabId = 'General';
+// null until the first switchTab: a default of 'General' made `/#general` look
+// already rendered, and the page stayed empty.
+let activeTabId = null;
 
 // Detail sheet state
 let activeSheet = null;  // { el, categoryId, index, items, viewer, ... }
@@ -778,7 +780,7 @@ function openSheet(categoryId, index) {
 
   activeSheet = {
     el: sheet, categoryId, items, index,
-    media, info, counter, prevBtn, nextBtn, closeBtn,
+    media, info, counter, prevBtn, nextBtn,
     viewer: null, videoControls: null, scroll, prevFocus,
   };
 
@@ -794,6 +796,7 @@ function openSheet(categoryId, index) {
 
   // Global escape + arrow keys + Tab trap
   const onKey = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // browser shortcuts (Alt+← = Back)
     if (e.key === 'Escape') { closeSheet(); return; }
     // A focused seek bar owns the arrow keys (scrubbing) — don't swap items.
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest?.('.video-controls')) return;
@@ -832,7 +835,7 @@ function openSheet(categoryId, index) {
 
 async function renderSheetItem(index) {
   if (!activeSheet) return;
-  const { items, media, info, counter, prevBtn, nextBtn } = activeSheet;
+  const { el, items, scroll, media, info, counter, prevBtn, nextBtn } = activeSheet;
   const item = items[index];
   if (!item) return;
 
@@ -842,6 +845,8 @@ async function renderSheetItem(index) {
 
   activeSheet.index = index;
   syncUrl(); // first render = sheet opened (push); later ones = prev/next (replace)
+  closeImageLightbox(); // Back/Forward between items with a zoom open
+  el.setAttribute('aria-label', item.title || item.alt || 'Project');
   counter.textContent = `${index + 1} / ${items.length}`;
   prevBtn.disabled = index <= 0;
   nextBtn.disabled = index >= items.length - 1;
@@ -864,6 +869,7 @@ async function renderSheetItem(index) {
   releaseVideos(media);
   media.replaceChildren();
   media.classList.remove('loading');
+  scroll.scrollTop = 0; // the scroller is shared: the next item starts at its top
 
   if (item.type === 'splat' && item.splat?.file) {
     // Show thumbnail as a placeholder while the splat + Three.js load
@@ -942,12 +948,7 @@ function renderSheetInfo(info, item) {
     // The sheet fades in as a whole (no scroll-reveal observer), so reveal the
     // markdown blocks immediately — otherwise .article-reveal keeps them hidden.
     body.querySelectorAll('.article-reveal').forEach((el) => el.classList.add('revealed'));
-    body.querySelectorAll('.article-figure').forEach((fig) => {
-      const img = fig.querySelector('img, video');
-      if (!img) return;
-      fig.classList.add('zoomable');
-      fig.addEventListener('click', () => openImageLightbox(img));
-    });
+    body.querySelectorAll('.article-figure').forEach((fig) => makeFigureZoomable(fig, openImageLightbox));
     info.appendChild(body);
   }
 }
@@ -964,29 +965,32 @@ function closeSheet() {
   if (!activeSheet) return;
   const { el, viewer, videoControls, _onKey, prevFocus } = activeSheet;
   if (_onKey) document.removeEventListener('keydown', _onKey);
+  closeImageLightbox(); // Back closes the sheet from under an open zoom
   // Destroy immediately (not in the deferred cleanup) — re-mutes the video so
   // no audio plays over the exit transition.
   videoControls?.destroy();
   activeSheet.compare?.destroy();
 
   el.classList.add('m-sheet-exiting');
+  el.inert = true; // a tap on a figure while it slides out would open a zoom over nothing
   activeSheet = null;
   syncUrl();
 
   // Defer splat destroy + DOM removal until the exit transition completes
-  // so the canvas doesn't pop out mid-slide. Guard against transitionend
-  // firing per property + setTimeout fallback racing each other.
+  // so the canvas doesn't pop out mid-slide. Only the sheet's own fade counts:
+  // a button's colour transition bubbles up here and is shorter.
   let done = false;
   const cleanup = () => {
     if (done) return;
     done = true;
     clearTimeout(fallback);
-    el.removeEventListener('transitionend', cleanup);
     destroySplatViewer(viewer);
     releaseVideos(el);
     el.remove();
   };
-  el.addEventListener('transitionend', cleanup);
+  el.addEventListener('transitionend', (e) => {
+    if (e.target === el && e.propertyName === 'opacity') cleanup();
+  });
   // Fallback in case transitionend never fires (no transition properties
   // changed, or the tab is hidden).
   const fallback = setTimeout(cleanup, 400);

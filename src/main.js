@@ -51,6 +51,36 @@ narrowQuery.addEventListener('change', onDeviceChange);
 // scripts/check-portfolio-links.mjs fails the build if this line changes shape.
 const gatedSlug = new URLSearchParams(window.location.search).get('p');
 
+// A chunk that fails to load would leave a blank page. The usual cause is a
+// cached index.html pointing at files a newer deploy replaced, which a reload
+// fixes, so retry once per tab; after that, say so instead of looping.
+const RETRY_KEY = 'boot-retried';
+const bootDone = () => {
+  try { sessionStorage.removeItem(RETRY_KEY); } catch { /* storage unavailable */ }
+};
+const bootFailed = (what) => (err) => {
+  console.error(`${what} boot failed:`, err);
+  try {
+    if (!sessionStorage.getItem(RETRY_KEY)) {
+      sessionStorage.setItem(RETRY_KEY, '1');
+      window.location.reload();
+      return;
+    }
+  } catch { /* storage unavailable: no loop guard, so no retry */ }
+  const box = document.createElement('p');
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;margin:0;padding:1.5rem;'
+    + 'background:#0a0a0a;color:#6cff6c;font:14px/1.6 monospace';
+  const link = document.createElement('a');
+  link.href = window.location.href;
+  link.textContent = 'Try again';
+  link.style.color = 'inherit';
+  // An href that only differs by hash wouldn't reload the page by itself.
+  link.addEventListener('click', (e) => { e.preventDefault(); window.location.reload(); });
+  box.append('> This page didn’t finish loading. ', link);
+  document.body.appendChild(box);
+};
+
 if (gatedSlug !== null) {
   if (isMobile) document.documentElement.classList.add('mobile-mode');
   // index.html's desktop scene stubs are dead weight under the deck.
@@ -58,28 +88,17 @@ if (gatedSlug !== null) {
   Promise.all([
     import('./components/PortfolioDeck.js'),
     // Desktop decks always ran with the tuned CRT glow values; mobile decks
-    // use the CSS fallbacks. Keep both looks as they were.
-    isMobile ? null : import('./config/crt.js').then((c) => c.injectCRTVariables()),
+    // use the CSS fallbacks. Keep both looks as they were. Cosmetic: a failure
+    // here must not take the deck down.
+    isMobile ? null : import('./config/crt.js').then((c) => c.injectCRTVariables()).catch(() => {}),
   ])
-    .then(([m]) => m.mountDeck(gatedSlug, { isMobile }))
-    .catch((err) => console.error('Deck boot failed:', err));
+    .then(([m]) => m.mountDeck(gatedSlug))
+    .then(bootDone, bootFailed('Deck'));
 } else if (isMobile) {
   document.documentElement.classList.add('mobile-mode');
   import('./mobile.js')
     .then((m) => m.boot())
-    .catch((err) => {
-      // Last-resort fallback: if the mobile chunk fails to load, surface a
-      // readable error rather than a blank screen. The inline <div>s from
-      // index.html will still be empty so the user sees just this message.
-      console.error('Mobile boot failed:', err);
-      document.body.insertAdjacentHTML(
-        'beforeend',
-        '<pre style="color:#6cff6c;padding:1.5rem;font:14px monospace">' +
-          '&gt; Couldn&rsquo;t load mobile app. Please refresh.</pre>'
-      );
-    });
+    .then(bootDone, bootFailed('Mobile'));
 } else {
-  import('./desktop.js').catch((err) => {
-    console.error('Desktop boot failed:', err);
-  });
+  import('./desktop.js').then(bootDone, bootFailed('Desktop'));
 }

@@ -164,8 +164,6 @@ export function injectCRTVariables() {
  * fully idle — zero writes between drops. rAF also auto-pauses in hidden
  * tabs, where setInterval would have kept firing.
  */
-let glowNoiseTimer = null;
-let glowNoiseFrame = null;
 let glowNoiseActive = false;
 
 export function startGlowNoise() {
@@ -193,15 +191,13 @@ export function startGlowNoise() {
     -Math.log(1 - Math.random()) / (chance * freq) * 1000;
 
   const scheduleDrop = () => {
-    glowNoiseTimer = setTimeout(() => {
-      glowNoiseTimer = null;
+    setTimeout(() => {
       // Hidden tab: skip the episode entirely, try again later.
       if (document.hidden) { scheduleDrop(); return; }
       current = min + Math.random() * (baseline - min);
       root.style.setProperty('--crt-glow-intensity', current.toFixed(3));
       let lastTick = performance.now();
       const recover = (now) => {
-        glowNoiseFrame = null;
         // Keep the original 32Hz recovery cadence regardless of frame rate.
         if (now - lastTick >= tickMs) {
           lastTick = now;
@@ -213,23 +209,11 @@ export function startGlowNoise() {
           }
           root.style.setProperty('--crt-glow-intensity', current.toFixed(3));
         }
-        glowNoiseFrame = requestAnimationFrame(recover);
+        requestAnimationFrame(recover);
       };
-      glowNoiseFrame = requestAnimationFrame(recover);
+      requestAnimationFrame(recover);
     }, nextDropDelay());
   };
 
   scheduleDrop();
-}
-
-export function stopGlowNoise() {
-  if (glowNoiseTimer) clearTimeout(glowNoiseTimer);
-  if (glowNoiseFrame) cancelAnimationFrame(glowNoiseFrame);
-  glowNoiseTimer = null;
-  glowNoiseFrame = null;
-  // Don't leave the glow stuck mid-drop.
-  if (glowNoiseActive) {
-    document.documentElement.style.setProperty('--crt-glow-intensity', getActiveConfig().glowIntensity);
-  }
-  glowNoiseActive = false;
 }
