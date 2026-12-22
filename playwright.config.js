@@ -5,16 +5,20 @@ import { defineConfig, devices } from '@playwright/test';
 // PW_BASE_URL=https://… points the same tests at a deployed copy instead.
 const PORT = 4174;
 const external = process.env.PW_BASE_URL;
+// GitHub's runners have 4 slow cores and no GPU: WebKit draws the deck in
+// software there and one test can take a minute.
+const ci = !!process.env.CI;
 
 export default defineConfig({
   testDir: 'tests',
   fullyParallel: true,
-  workers: 4, // pages decode video and run rAF loops; more starves their timers
-  timeout: 40_000,
-  expect: { timeout: 8_000 },
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 1 : 0,
-  reporter: [['list']],
+  workers: ci ? 2 : 4, // pages decode video and run rAF loops; more starves their timers
+  timeout: ci ? 120_000 : 40_000,
+  expect: { timeout: ci ? 25_000 : 8_000 },
+  forbidOnly: ci,
+  retries: ci ? 1 : 0,
+  // 'github' puts each failure on the run page, readable without the full log.
+  reporter: ci ? [['list'], ['github']] : [['list']],
   use: {
     baseURL: external || `http://localhost:${PORT}`,
     trace: 'retain-on-failure',

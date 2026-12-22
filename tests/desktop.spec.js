@@ -81,6 +81,22 @@ test('a game opens from the keyboard and focus comes back', async ({ page }) => 
   await expect(page).toHaveURL(/#games\/arbo$/);
 });
 
+test('a game opened while the list is still rendering gets its own URL', async ({ page }) => {
+  await page.addInitScript(() => {
+    const mo = new MutationObserver(() => {
+      const card = document.querySelector('.game-card.has-page');
+      if (card) { mo.disconnect(); card.click(); }
+    });
+    mo.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/#games');
+  await expect(page.locator('.article-page')).toBeVisible();
+  await expect(page).toHaveURL(/#games\/.+$/);
+  await page.goBack();
+  await expect(page.locator('.game-card').first()).toBeVisible();
+  await expect(page).toHaveURL(/#games$/);
+});
+
 test('game card links still work above the card button', async ({ page }) => {
   await page.goto('/#games');
   await expect(page.locator('.game-card').first()).toBeVisible();
@@ -95,9 +111,15 @@ test('game card links still work above the card button', async ({ page }) => {
 test('copy contacts are buttons', async ({ page }) => {
   await page.goto('/#general');
   const email = page.getByRole('button', { name: 'Email' });
+  await expect(email).toBeVisible();
+  // Recorded in the page: "Copied!" shows for 1 s, which a slow machine can miss.
+  await email.evaluate((el) => {
+    new MutationObserver(() => { window.__copied ||= el.textContent.includes('Copied!'); })
+      .observe(el, { childList: true, subtree: true, characterData: true });
+  });
   await email.focus();
   await page.keyboard.press('Enter');
-  await expect(email).toContainText('Copied!');
+  await expect.poll(() => page.evaluate(() => window.__copied === true)).toBe(true);
 });
 
 test('Alt+arrows are left to the browser', async ({ page }) => {
@@ -110,8 +132,10 @@ test('Alt+arrows are left to the browser', async ({ page }) => {
   await expect(page).toHaveURL(/ardo$/);
 });
 
-test('grid stays hidden behind a direct-linked piece', async ({ page }) => {
-  await page.addInitScript(() => {
+// Low tier (2 cores) builds the grid without its entry reveal, a separate path.
+for (const cores of [2, 8]) test(`grid stays hidden behind a direct-linked piece (${cores} cores)`, async ({ page }) => {
+  await page.addInitScript((n) => {
+    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => n });
     window.__maxSibling = 0;
     const poll = () => {
       if (document.querySelector('.detail-active')) {
@@ -122,7 +146,7 @@ test('grid stays hidden behind a direct-linked piece', async ({ page }) => {
       requestAnimationFrame(poll);
     };
     requestAnimationFrame(poll);
-  });
+  }, cores);
   await openPiece(page, '#3d-art/ardo');
   await page.waitForTimeout(900);
   expect(await page.evaluate(() => window.__maxSibling)).toBeLessThan(0.3);
@@ -132,13 +156,13 @@ test('an article keeps its layout while it fades out', async ({ page }) => {
   await page.goto('/#games/arbo');
   await expect(page.locator('#mosaic.visible .article-page')).toBeVisible();
   await page.waitForTimeout(500);
-  const [before, during] = await page.evaluate(async () => {
+  // Read in the click's own task: after a wait, a slow machine is past the fade.
+  const [before, during] = await page.evaluate(() => {
     const m = document.getElementById('mosaic');
     m.scrollTop = 400;
     const w = () => { const a = document.querySelector('.article-page'); return [a.offsetWidth, m.scrollTop]; };
     const b = w();
     document.querySelector('#nav-menu .nav-item[data-label="3D Art"]').click();
-    await new Promise((r) => setTimeout(r, 80));
     return [b, w()];
   });
   expect(during).toEqual(before);

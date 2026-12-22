@@ -2070,8 +2070,9 @@ function detachMediaClickHandler() {
  *
  * @param {HTMLElement} itemEl - The .mosaic-item div that was clicked
  * @param {Object} itemData - The content data (src, title, description, etc.)
+ * @param {boolean} gridUnseen - The grid was only just rendered: hide it at once, no fade
  */
-function openDetail(itemEl, itemData) {
+function openDetail(itemEl, itemData, gridUnseen = false) {
   const sessionId = ++detailSessionId;
   activeDetail = { el: itemEl, data: itemData, viewer: null, videoControls: null, sessionId, placeholder: null };
   syncUrl();
@@ -2134,8 +2135,15 @@ function openDetail(itemEl, itemData) {
     // .fading-out and flash the grid behind the opening piece.
     el.classList.remove('reveal', 'revealed');
     el.style.transitionDelay = '';
+    if (gridUnseen) el.style.transition = 'none';
     el.classList.add('fading-out');
   });
+  // Low tier builds cells without .reveal, so they'd start at opacity 1 and
+  // flash behind the piece. Commit the hidden state, then restore transitions.
+  if (gridUnseen) {
+    void mosaicEl.offsetWidth;
+    allItems.forEach(el => { if (el !== itemEl) el.style.transition = ''; });
+  }
   // .fading-out is opacity:0 — the videos underneath still intersect the
   // viewport, so the offscreen manager (sans IO-v2) won't catch them.
   // Pause them explicitly; closeDetail/navigateDetail resume.
@@ -2701,7 +2709,7 @@ async function switchToAndOpenDetail(category, itemIndex) {
   const targetData = CATEGORIES[category]?.[itemIndex];
   if (targetEl && targetData) {
     detailOpenedByKeyboard = false; // opened from General, not from this cell
-    openDetail(targetEl, targetData);
+    openDetail(targetEl, targetData, true);
   }
 }
 
@@ -3165,7 +3173,7 @@ const navItemFor = (label) =>
   [...document.querySelectorAll('#nav-menu .nav-item')].find((n) => n.dataset.label === label);
 
 /** Nav clicks, keyboard navigation and URL syncing go live (end of either boot). */
-function enableNav(navMenu) {
+function enableNav(navMenu, linkedRoute) {
   navMenu.addEventListener('click', (e) => {
     const clicked = e.target.closest('.nav-item');
     if (!clicked) return;
@@ -3179,7 +3187,8 @@ function enableNav(navMenu) {
 
   // Keyboard navigation is now active
   navReady = true;
-  urlSync = createUrlSync({ currentRoute, applyRoute });
+  urlSync = createUrlSync({ currentRoute, applyRoute, initial: linkedRoute });
+  syncUrl(); // a card clicked while the linked view was still rendering
 }
 
 // Set once the nav is live; until then (intro playing) there's no route.
@@ -3274,12 +3283,12 @@ async function bootDirect(route) {
   } else {
     await renderMosaic(route.section);
     const cell = idx >= 0 && mosaicEl.querySelector(`.mosaic-item[data-index="${idx}"]`);
-    if (cell) openDetail(cell, CATEGORIES[route.section][idx]);
+    if (cell) openDetail(cell, CATEGORIES[route.section][idx], true);
   }
 
-  // After the opening view is up, so its state is the baseline URL sync
-  // compares against (the link's own entry is replaced, never pushed).
-  enableNav(navMenu);
+  // The linked route is the baseline URL sync compares against, so the link's
+  // own entry is replaced, never pushed.
+  enableNav(navMenu, route);
   // Warm the other sections only now: started earlier, the staggered fetches
   // compete with the linked view's own images (the intro had ~10 s of idle
   // network for this; a direct link has none).

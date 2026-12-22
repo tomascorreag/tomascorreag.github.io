@@ -31,11 +31,12 @@ const currentUrl = () => window.location.pathname + window.location.search + win
  * @param {(route: object|null) => any} o.applyRoute  make the screen match (may be async)
  * @param {() => object|null} o.parse  route from the current URL
  * @param {(route: object|null) => string} o.format  URL for a route
+ * @param {object|null} [o.initial]  route the URL already shows, if the screen may have moved on
  * @returns {{ sync: () => void, dispose: () => void }}
  *   Call sync() after any state change; it's cheap and idempotent.
  */
-export function createHistorySync({ currentRoute, applyRoute, parse, format }) {
-  let last = currentRoute();
+export function createHistorySync({ currentRoute, applyRoute, parse, format, initial }) {
+  let last = initial ?? currentRoute();
   let applying = false;    // inside applyRoute: the URL already says where we're going
   let pending = false;     // another popstate arrived while applying
   let backPending = false; // our own history.back(); its popstate isn't the user's
