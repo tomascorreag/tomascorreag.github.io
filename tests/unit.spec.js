@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 /** Fresh frameGate instance on a fake clock (module state is per import). */
 async function loadGate(n) {
@@ -42,4 +42,10 @@ test('frame governor adapts when the window moves to a slower screen', async () 
   const { run } = await loadGate(5);
   run(3000, 1000 / 144);
   expect(run(40000, 1000 / 60).at(-1)).toBe(Infinity);
+});
+
+test('no regex lookbehind in src: Safari before 16.4 throws on it and nothing loads', () => {
+  const files = readdirSync('src', { recursive: true }).filter((f) => f.endsWith('.js'));
+  expect(files.length).toBeGreaterThan(0);
+  expect(files.filter((f) => /\(\?<[!=]/.test(readFileSync(`src/${f}`, 'utf8')))).toEqual([]);
 });

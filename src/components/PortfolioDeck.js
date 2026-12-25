@@ -549,12 +549,13 @@ export function mountDeck(slug) {
   }
   const dotEls = [...dots.children];
 
-  deck.append(header, viewport, prevBtn, nextBtn, dots, overlay, wipe, status);
+  viewport.append(prevBtn, nextBtn);
+  deck.append(header, viewport, dots, overlay, wipe, status);
   document.body.appendChild(deck);
 
   // Everything behind the open document. Made inert while it's open so Tab
   // and screen readers stay inside the document.
-  const behindDoc = [header, viewport, prevBtn, nextBtn, dots];
+  const behindDoc = [header, viewport, dots];
 
   const slideTitle = (i) => page.slides[i]?.item.title || (i === page.slides.length ? 'End of selection' : '');
 

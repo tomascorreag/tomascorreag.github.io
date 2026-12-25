@@ -72,6 +72,48 @@ test('the live-map card is as wide as the other 2:1 card', async ({ page }) => {
   expect(Math.abs(map - arbo)).toBeLessThan(arbo * 0.08);
 });
 
+for (const [width, height] of [[900, 600], [1024, 600], [1024, 768]]) {
+  test(`arrows stay clear of the header and dots at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/?p=65f2');
+    await expect(page.locator('.deck-nav-next')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const box = (sel) => page.locator(sel).boundingBox();
+    const [header, dots, prev, next] = await Promise.all(['.deck-header', '.deck-dots', '.deck-nav-prev', '.deck-nav-next'].map(box));
+    for (const rail of [prev, next]) {
+      expect(rail.y).toBeGreaterThanOrEqual(header.y + header.height);
+      expect(rail.y + rail.height).toBeLessThanOrEqual(dots.y);
+    }
+  });
+}
+
+// Firefox painted a color-mix() gradient as one flat tint, and a tiled one
+// blurs at fractional display scaling (125% is the usual Windows laptop).
+for (const scale of [1, 1.25]) {
+  test(`the deck floor shows crisp scanlines at ${scale * 100}% scaling`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, viewport: { width: 1600, height: 900 }, deviceScaleFactor: scale });
+    const page = await context.newPage();
+    await page.goto('/?p=65f2');
+    await expect(page.locator('.deck')).toBeVisible();
+    const png = await page.screenshot({ clip: { x: 0, y: 200, width: 8, height: 400 } });
+    const greens = await page.evaluate(async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: img.height });
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, -4, 0);
+      return [...ctx.getImageData(0, 0, 1, img.height).data].filter((_, i) => i % 4 === 1);
+    }, `data:image/png;base64,${png.toString('base64')}`);
+    await context.close();
+    const lo = Math.min(...greens);
+    const range = Math.max(...greens) - lo;
+    expect(range).toBeGreaterThan(8);
+    const blurred = greens.filter((g) => g > lo + range * 0.2 && g < lo + range * 0.8);
+    expect(blurred.length / greens.length).toBeLessThan(0.05);
+  });
+}
+
 const running = (page, i) => page.locator('.deck-card-media').nth(i).evaluate((el) =>
   el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && !('transitionProperty' in a) && !('animationName' in a)).length);
 

@@ -1,6 +1,6 @@
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v']);
 
-const HEADING_RE = /^##\s+(.+)$/;
+const HEADING_RE = /^(###?)\s+(.+)$/;
 const DIVIDER_RE = /^-{3,}$/;
 const IMAGE_RE = /^!\[([^\]]*)\]\(([^)]+)\)(?:\{(left|right|center)\})?$/;
 const LINK_LINE_RE = /^\[([^\]]+)\]\(([^)]+)\)$/;
@@ -164,11 +164,13 @@ function isVideoPath(src) {
 
 // Bare URL / domain matcher. Two alternatives: a full http(s) URL, or a bare
 // domain whose final label is a whitelisted TLD (so "README.md" / "Three.js"
-// don't get linked). The leading (?<![@/\w]) lookbehind skips emails (@) and
-// pieces of an already-matched URL (/), and avoids latching onto a word.
+// don't get linked). The leading (^|[^@/\w]) skips emails (@) and pieces of an
+// already-matched URL (/), and avoids latching onto a word. It is captured and
+// put back because the tidier lookbehind is a syntax error in Safari < 16.4,
+// where it stopped the whole site from loading.
 const BARE_TLDS = 'com|org|net|io|art|gg|dev|co|edu|gov|app|games';
 const URL_RE = new RegExp(
-  String.raw`(?<![@/\w])((?:https?:\/\/)[^\s<]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:${BARE_TLDS})(?:\/[^\s<]*)?)`,
+  String.raw`(^|[^@/\w])((?:https?:\/\/)[^\s<]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:${BARE_TLDS})(?:\/[^\s<]*)?)`,
   'gi',
 );
 
@@ -180,9 +182,9 @@ function autolinkBareUrls(html) {
     .split(/(<a\b[^>]*>.*?<\/a>)/gis)
     .map((seg, i) => {
       if (i % 2 === 1) return seg; // an <a>…</a> segment — leave untouched
-      return seg.replace(URL_RE, (m) => {
-        const href = /^https?:\/\//i.test(m) ? m : `https://${m}`;
-        return `<a href="${href}" target="_blank" rel="noopener noreferrer">${m}</a>`;
+      return seg.replace(URL_RE, (_, before, url) => {
+        const href = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+        return `${before}<a href="${href}" target="_blank" rel="noopener noreferrer">${url}</a>`;
       });
     })
     .join('');
@@ -249,10 +251,11 @@ export function parseMarkdown(mdString, { createMediaElement, iconMap, ctaArt })
     let match = line.match(HEADING_RE);
     if (match) {
       flushParagraph();
-      const h3 = document.createElement('h3');
-      h3.className = 'article-heading article-reveal';
-      h3.innerHTML = applyInline(match[1]);
-      container.appendChild(h3);
+      const isSub = match[1] === '###';
+      const heading = document.createElement(isSub ? 'h4' : 'h3');
+      heading.className = `${isSub ? 'article-subheading' : 'article-heading'} article-reveal`;
+      heading.innerHTML = applyInline(match[2]);
+      container.appendChild(heading);
       i++;
       continue;
     }

@@ -7,7 +7,8 @@ for (const route of ROUTES) {
   test(`route ${route} renders without errors`, async ({ page }) => {
     const errors = trackErrors(page);
     await page.goto(`/${route}`);
-    await expect(page.locator('#mosaic.visible > *').first()).toBeVisible();
+    // On a piece's own link the grid behind it fades out, first cell included.
+    await expect(page.locator('#mosaic.visible > :not(.fading-out)').first()).toBeVisible();
     await page.waitForTimeout(800);
     expect(errors).toEqual([]);
   });
@@ -60,6 +61,17 @@ test('opened image loads a file at least as wide as it is shown', async ({ page 
   await img.click();
   await page.waitForTimeout(600);
   await expect.poll(covers).toBe(true);
+});
+
+// Firefox offset an absolutely positioned cell by its leftover grid `span`.
+for (const route of ['#3d-tech/paint', '#3d-art/ardo']) test(`${route} opens where it was laid out`, async ({ page }) => {
+  await openPiece(page, route);
+  const drift = await page.locator('.detail-active').evaluate((el) => {
+    const grid = document.querySelector('#mosaic');
+    const [a, b] = [el.getBoundingClientRect(), grid.getBoundingClientRect()];
+    return Math.hypot(a.left - b.left - parseFloat(el.style.left), a.top - b.top + grid.scrollTop - parseFloat(el.style.top));
+  });
+  expect(drift).toBeLessThan(1);
 });
 
 test('video piece uses its real aspect before metadata loads', async ({ page }) => {

@@ -48,8 +48,8 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
 
-  /* Dot row's bottom padding; the touch arrows shift by whatever the safe
-     area adds on top of it, so they keep their place above the dots. */
+  /* Dot row's bottom padding; the touch arrows subtract it to keep their
+     place above the dots (see .deck-nav in the narrow/touch query). */
   --dots-pad-b: clamp(1rem, 3vw, 1.75rem);
 
   /* Scanline ink, BAKED BEHIND content. Reuses the site's --scanline-* geometry
@@ -57,13 +57,17 @@
      LIGHT — the deck surfaces are near-black, so a dark line (the main page's,
      which only shows because it sits OVER lit content) would be invisible here.
      Painted as each chrome surface's background, so the actual items — thumbnail,
-     title, description, document — render IN FRONT of the lines. */
+     title, description, document — render IN FRONT of the lines.
+     The ink is 20% of --glow-color, written out: with color-mix() stops
+     Firefox paints the whole gradient as one flat tint. (Tiling a single line
+     instead blurs it at 110/125/175% display scaling.) */
+  --deck-scan-ink: rgba(51, 255, 51, 0.1);
   --deck-scan: repeating-linear-gradient(
       0deg,
       transparent,
       transparent var(--scanline-spacing, 4px),
-      color-mix(in srgb, var(--glow-color) 20%, transparent) var(--scanline-spacing, 4px),
-      color-mix(in srgb, var(--glow-color) 20%, transparent) calc(var(--scanline-spacing, 4px) + var(--scanline-size, 2px)));
+      var(--deck-scan-ink) var(--scanline-spacing, 4px),
+      var(--deck-scan-ink) calc(var(--scanline-spacing, 4px) + var(--scanline-size, 2px)));
 
   /* Floor scanlines fill the gutters between/behind the slides. */
   background-color: var(--bg-primary);
@@ -383,7 +387,9 @@
   transform: translateX(4px);
 }
 
-/* ── Prev / next arrows — tall side rails that span most of the viewport ── */
+/* ── Prev / next arrows — tall side rails that span most of the viewport.
+   Children of .deck-viewport, so they centre on the cards and can never reach
+   the header text or the dots, however little height is left. ── */
 .deck-nav {
   position: absolute;
   top: 50%;
@@ -397,7 +403,7 @@
   --nav-inset-l: max(0.5rem, var(--safe-left));
   --nav-inset-r: max(0.5rem, var(--safe-right));
   width: var(--nav-w);
-  height: 68%;
+  height: min(68dvh, 100% - 1rem);
   /* green-border/glow chrome box with scanlines behind the glyph */
   background: var(--deck-scan), var(--bg-primary);
   border: 1px solid var(--text-primary);
@@ -735,11 +741,13 @@
   /* Touch uses swipe + dots; keep arrows but tuck them small into the bottom
      corners (the tall desktop rails would dominate a phone screen). The 88%
      slot leaves no room beside it, so the min() in .deck-nav-prev/next pins
-     them to the screen edges. */
+     them to the screen edges. `bottom` is their height above the deck's bottom
+     edge minus the dot row (1rem + 9px + --dots-pad-b), which sits below the
+     viewport and already grows with the safe area. */
   .deck-nav {
     --nav-w: clamp(2.2rem, 8vw, 3rem);
     top: auto;
-    bottom: calc(clamp(3rem, 12vw, 4.5rem) + max(0px, var(--safe-bottom) - var(--dots-pad-b)));
+    bottom: calc(clamp(3rem, 12vw, 4.5rem) - 1rem - 9px - var(--dots-pad-b));
     height: var(--nav-w);
     transform: none;
   }
