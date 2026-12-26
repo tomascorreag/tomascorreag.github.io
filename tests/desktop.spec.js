@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { trackErrors, openPiece, nav, tierWidth, keyPrevented } from './helpers.js';
+import { trackErrors, openPiece, nav, tierWidth, keyPrevented, expectIntroPreloadsGames } from './helpers.js';
 
 const ROUTES = ['#general', '#games', '#3d-tech', '#3d-art', '#games/arbo', '#games/paramo',
   '#3d-tech/flesh', '#3d-tech/paint', '#3d-art/ardo', '#3d-art/frenesi'];
@@ -194,6 +194,43 @@ test('clicking a game card while Games fades out is ignored', async ({ page }) =
   await expect(page.locator('.mosaic-item').first()).toBeVisible();
   await expect(page.locator('.article-page')).toHaveCount(0);
   await expect(page).toHaveURL(/#3d-art$/);
+});
+
+test('the intro stays on Games while General types in, and Back returns there', async ({ page }) => {
+  test.slow(); // plays the whole intro
+  // Every selection the menu goes through, in order.
+  await page.addInitScript(() => {
+    window.__selected = [];
+    new MutationObserver(() => {
+      const label = document.querySelector('#nav-menu .nav-item.selected')?.dataset.label;
+      if (label && window.__selected.at(-1) !== label) window.__selected.push(label);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
+  await page.goto('/');
+  // The corner click skips typing. The rabbit ignores clicks until it lands;
+  // the one it takes removes the first terminal's text.
+  await expect(async () => {
+    await page.mouse.click(10, 10);
+    const box = await page.locator('.rabbit').boundingBox({ timeout: 500 });
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.locator('#terminal')).not.toContainText('white rabbit', { timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+
+  await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible({ timeout: 20_000 });
+  await expect(nav(page, 'General')).toHaveText('> General');
+  expect(await page.evaluate(() => window.__selected)).toEqual(['3D Tech', '3D Art', 'Games']);
+  await expect(nav(page, 'Games')).toHaveAttribute('aria-current', 'page');
+
+  // The landing entry has no hash, so Back resolves it through the default.
+  await page.locator('.game-card.has-page h2').first().click({ timeout: 5000 });
+  await expect(page).toHaveURL(/#games\/.+$/);
+  await page.goBack();
+  await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible();
+  await expect(nav(page, 'Games')).toHaveClass(/selected/);
+});
+
+test('the intro preloads the Games banners', async ({ page }) => {
+  await expectIntroPreloadsGames(page);
 });
 
 test('?name= is typed literally', async ({ page }) => {

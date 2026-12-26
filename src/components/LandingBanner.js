@@ -17,6 +17,17 @@ import './landing-banner.css';
 /** Reference frame the mock is laid out in: the landing at a 1500×750 viewport. */
 export const LANDING_VIEW = [1500, 750];
 
+const loadScene = () => import('./landingBannerScene.js');
+
+/** Fetches the scene's chunk and fonts ahead of the banner. Failures are left to the banner. */
+export function preloadLandingBanner() {
+  loadScene().catch(() => {});
+  // The two faces in landing-banner.css.
+  for (const font of ['600 16px "MotL Spectral"', 'italic 400 16px "MotL Spectral"']) {
+    document.fonts.load(font).catch(() => {});
+  }
+}
+
 /**
  * @param {object} opts
  *   still      thumbnail path (the item's `src`), shown only if the scene's chunk fails to load
@@ -57,7 +68,7 @@ export function createLandingBanner(opts = {}) {
   // Low tier (every phone, weak desktops) gets lite, like ParallaxBanner.
   const liteMode = lite || deviceTier === 'low';
   const load = () => {
-    import('./landingBannerScene.js')
+    loadScene()
       .then((m) => {
         // The view closed while the chunk was loading. A scene mounted now
         // would never see itself attached, so it would never tear down.

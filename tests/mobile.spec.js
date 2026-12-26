@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { trackErrors } from './helpers.js';
+import { trackErrors, expectIntroPreloadsGames } from './helpers.js';
 
 const openSheet = async (page, route) => {
   await page.goto(`/${route}`);
@@ -18,13 +18,29 @@ for (const route of ['#general', '#games', '#3d-tech', '#3d-art', '#3d-tech/fles
   });
 }
 
-test('notice and intro lead to the About tab', async ({ page }) => {
+test('notice and intro lead to the Games tab', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: /continue/ }).click();
+  const intro = page.locator('.m-intro');
+  await intro.waitFor();
   await expect(async () => {
-    await page.mouse.click(200, 400);
-    await expect(page.locator('.m-about')).toBeVisible({ timeout: 500 });
+    // Only while the intro is up: the same spot on the feed could be a link.
+    if (await intro.count()) await intro.click({ position: { x: 200, y: 400 }, timeout: 500 });
+    await expect(page.locator('.m-game-card').first()).toBeVisible({ timeout: 1000 });
   }).toPass({ timeout: 25_000 });
+  await expect(page.locator('.m-tab.is-active')).toHaveText('Games');
+  // Same order as the desktop menu, top to bottom.
+  await expect(page.locator('.m-tab')).toHaveText(['About', 'Games', 'Art', 'Tech']);
+
+  // A URL without a section means the landing tab here too.
+  await page.locator('.m-tab', { hasText: 'Art' }).click();
+  await expect(page).toHaveURL(/#3d-art$/);
+  await page.evaluate(() => { location.hash = ''; });
+  await expect(page.locator('.m-tab.is-active')).toHaveText('Games');
+});
+
+test('the notice and intro preload the Games banners', async ({ page }) => {
+  await expectIntroPreloadsGames(page);
 });
 
 test('feed videos pause behind an open sheet and resume after', async ({ page, browserName }) => {
