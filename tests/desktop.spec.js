@@ -216,13 +216,18 @@ test('the intro stays on Games while General types in, and Back returns there', 
     await expect(page.locator('#terminal')).not.toContainText('white rabbit', { timeout: 500 });
   }).toPass({ timeout: 30_000 });
 
-  await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible({ timeout: 20_000 });
+  // Keep clicking to skip the particles, then the typing: both take many
+  // frames, and CI's WebKit draws only a few per second.
+  await expect(async () => {
+    await page.mouse.click(10, 10);
+    await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 60_000 });
   await expect(nav(page, 'General')).toHaveText('> General');
   expect(await page.evaluate(() => window.__selected)).toEqual(['3D Tech', '3D Art', 'Games']);
   await expect(nav(page, 'Games')).toHaveAttribute('aria-current', 'page');
 
   // The landing entry has no hash, so Back resolves it through the default.
-  await page.locator('.game-card.has-page h2').first().click({ timeout: 5000 });
+  await page.locator('.game-card.has-page h2').first().click();
   await expect(page).toHaveURL(/#games\/.+$/);
   await page.goBack();
   await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible();
