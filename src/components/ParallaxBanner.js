@@ -137,6 +137,35 @@ function scaleSizes(sizes, k) {
   }).join(', ');
 }
 
+/** The <picture> of a node's `img`, with `sizes` scaled to the node's share of the banner. */
+function layerMedia(node, viewW, sizes, lazy) {
+  const d = dimsFor(node.img);
+  // Rendered width share of the banner (object-fit: contain fit).
+  const fitW = d ? Math.min(node.size[0], (node.size[1] * d.width) / d.height) : node.size[0];
+  return createMediaElement(node.img, {
+    alt: '',
+    lazy,
+    sizes: scaleSizes(sizes, (fitW * (node.scale ?? 1)) / viewW),
+  });
+}
+
+/**
+ * Starts loading every layer image of `scene` without building a banner, at
+ * the width tiers a banner with the same `sizes` will pick. Layers only: what
+ * `lite` skips (light effect masks, noise tiles) isn't included.
+ * Returns the detached elements; the caller keeps them to keep the files cached.
+ */
+export function preloadParallaxLayers(scene, sizes) {
+  const out = [];
+  (function walk(node) {
+    if (node.fx || node.particles) return;
+    const media = node.img && layerMedia(node, scene.view[0], sizes, false);
+    if (media) out.push(media);
+    node.children?.forEach(walk);
+  })(scene.root);
+  return out;
+}
+
 /**
  * CSS drop-shadow glow whose radius is in scene units: 100cqw is the stage
  * width (the stage is an inline-size container), so it scales with the scene.
@@ -476,14 +505,7 @@ export function createParallaxBanner(scene, opts = {}) {
     }
 
     if (node.img) {
-      const d = dimsFor(node.img);
-      // Rendered width share of the banner (object-fit: contain fit).
-      const fitW = d ? Math.min(node.size[0], (node.size[1] * d.width) / d.height) : node.size[0];
-      const media = createMediaElement(node.img, {
-        alt: '',
-        lazy,
-        sizes: scaleSizes(sizes, (fitW * scale0) / VW),
-      });
+      const media = layerMedia(node, VW, sizes, lazy);
       if (media) {
         el.appendChild(media);
         const img = media.tagName === 'IMG' ? media : media.querySelector('img');

@@ -262,6 +262,7 @@ export const GENERAL_CONTENT = {
  *
  * Supported markdown syntax:
  *   ## Heading          → <h3> section heading
+ *   ### Heading         → <h4> sub-heading
  *   Paragraph text      → <p> (blank-line separated)
  *   ---                 → <hr> divider
  *   ![alt](src)         → <figure> image/video via createMediaElement
@@ -429,8 +430,21 @@ Solo project (2026-present). The design, the code, the pixel art, and the writin
 
 I have consulted with guardians and inhabitants of real páramos in Colombia, seeking guidance both on the technical aspects of the game design and on the message they want to send. In the future I want to work more closely with them, on projects we create together from the start.
 
-![Field journal entries for the frailejón and the piojo](Games/Paramo/journal.jpg)
-*The field journal: species entries for the frailejón and the piojo, with reference photos and specimens.*
+The camera traps came out of one of those conversations. A guardian in Chingaza sets them at least once a month, to record wildlife, to detect hunters and stray dogs, and for ecotourism. The game covers the first of those so far: the mountain now has wild fauna, and camera traps are how you find it.
+
+### Filling the field journal
+
+Every species you identify gets a page in the field journal. Plants you inspect in person. Animals are harder: they come out mostly at night, hide from the rain, and run when you get close, so you set a camera trap and come back later. There is one animal species so far.
+
+When the camera has caught something, you drag a box around the animal in the photograph. A loose fit passes and a miss costs nothing. The picture prints as a polaroid, and the first one of a species goes into its journal page.
+
+The photographs are real camera-trap pictures of wild fauna in Colombia, published under open licences by Fundación Wild Colombia and Nicolás Baresch Uribe. They are matched to the hour in the game: infrared by night, colour by day.
+
+![The camera-trap monitor: an infrared photograph of a wild animal with a green box drawn around it, and a polaroid printing out of the side](Games/Paramo/camera_trap.jpg)
+*The camera trap's monitor. The player has boxed the animal and its polaroid is printing. Photograph: Nicolás Baresch Uribe with Fundación Guayacanal, iNaturalist, CC BY 4.0.*
+
+![The field journal open on two pages: the frailejón on the left, and on the right an animal with the player's own photograph taped in](Games/Paramo/journal_pages.jpg)
+*The field journal: a plant on one page, and on the other an animal found with the camera trap (photograph: Nicolás Baresch Uribe, CC BY 4.0).*
 
 ---
 
@@ -462,6 +476,7 @@ Godot 4, isometric pixel art. Every system is data-driven, so new content is con
 - **Threat spawner:** seasonal intensity curves, weighted randomness, and climate escalation
 - **Fog-of-war and visibility:** monitoring stations, ranger patrols, and directional audio cues
 - **Two interaction tiers:** field presence (planting, firefighting) and station management (legal action, hiring, strategy)
+- **Root-motion pixel animation:** the fauna's movement is drawn travelling, and a bake tool measures how far each frame moves so the sprite never slides over the ground. It then rebuilds every source frame and fails on a single differing pixel
 
 ![The field coordinator crossing the midday grassland beside a stream](Games/Paramo/grass_midday.mp4)
 *Field presence: the coordinator crossing the grassland at midday, beside a stream.*

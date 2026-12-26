@@ -29,8 +29,9 @@ import { parseMarkdown, applyInline, extractCtas, buildCtaRow } from './utils/ma
 import { galleryOf, slideMedia, revealSlide, mountMediaCompare, createZoomArrows } from './utils/galleryZoom.js';
 import { attachVideoControls } from './components/VideoControls.js';
 import { createCrtScrollbar } from './components/CrtScrollbar.js';
-import { parseRoute, findItemIndex, createUrlSync } from './utils/route.js';
+import { DEFAULT_SECTION, parseRoute, findItemIndex, createUrlSync } from './utils/route.js';
 import { observeScrollReveal } from './utils/scrollReveal.js';
+import { preloadGameBanners, whenIdle } from './utils/preloadGames.js';
 
 /**
  * Returns particle config with device-tier overrides merged in,
@@ -484,8 +485,13 @@ function preloadImage(src) {
   });
 }
 
+// `sizes` of a Games list banner: a fixed 320px column (style.css
+// .game-card > :first-child). The preloader must pass the same value.
+const GAME_BANNER_SIZES = '320px';
+
 /**
- * Silently preloads all thumbnail assets across every category.
+ * Silently preloads the Games banners (where the intro lands), then all
+ * thumbnail assets across every category.
  *
  * Fire-and-forget: call this without await so it runs in the background
  * while the intro sequence plays. The browser caches fetched resources,
@@ -495,7 +501,7 @@ function preloadImage(src) {
  * Think of it like Unity's async Addressables preload — you kick it off
  * early, and by the time the player reaches the content, it's already in memory.
  *
- * Uses requestIdleCallback (with setTimeout fallback) + small stagger
+ * Waits for an idle browser and staggers the thumbnails,
  * so we never compete with critical resources like the rabbit spritesheet.
  */
 function preloadThumbnails() {
@@ -514,9 +520,10 @@ function preloadThumbnails() {
     .filter((item) => item.type !== 'landing')
     .map((item) => ({ variants: variantsFor(item.src), cols: item.cols }))
     .filter(({ variants }) => variants?.kind === 'image');
-  if (images.length === 0) return;
 
-  const startPreload = () => {
+  // Idle = after the critical resources, like the rabbit spritesheet.
+  whenIdle(() => {
+    preloadGameBanners(GAME_BANNER_SIZES);
     images.forEach(({ variants, cols }, i) => {
       // Stagger each fetch by 200ms to avoid a bandwidth stampede
       setTimeout(() => {
@@ -536,16 +543,7 @@ function preloadThumbnails() {
         img.src = pick.url;
       }, i * 200);
     });
-  };
-
-  // requestIdleCallback = "run this when the browser is idle"
-  // Perfect for non-critical background work. Falls back to setTimeout
-  // for browsers that don't support it (Safari < 16.4).
-  if ('requestIdleCallback' in window) {
-    requestIdleCallback(startPreload);
-  } else {
-    setTimeout(startPreload, 100);
-  }
+  });
 }
 
 // ============================================
@@ -1073,12 +1071,11 @@ async function renderGames() {
       }
       if (banner) card.appendChild(banner);
     } else if (game.type === 'parallax') {
-      // Card slot is a fixed 320px column (style.css .game-card > :first-child).
-      // Lite: at that size particles, light effects and the shine barely show.
-      card.appendChild(createParallaxBanner(game.parallax, { className: 'game-banner', alt: game.title, sizes: '320px', lite: true }));
+      // Lite: at this size particles, light effects and the shine barely show.
+      card.appendChild(createParallaxBanner(game.parallax, { className: 'game-banner', alt: game.title, sizes: GAME_BANNER_SIZES, lite: true }));
     } else if (game.type === 'landing') {
-      // Same 320px slot; lite = half-res fields at 30 fps.
-      card.appendChild(createLandingBanner({ still: game.src, className: 'game-banner', alt: game.title, sizes: '320px', lite: true }));
+      // Same slot; lite = half-res fields at 30 fps.
+      card.appendChild(createLandingBanner({ still: game.src, className: 'game-banner', alt: game.title, sizes: GAME_BANNER_SIZES, lite: true }));
     } else if (game.src) {
       const banner = createMediaElement(game.src, { alt: game.title, className: 'game-banner', sizes: '55vw' });
       if (banner) card.appendChild(banner);
@@ -2753,9 +2750,12 @@ function selectNavItem(navItem) {
   syncUrl();
   mosaicFocusIndex = -1; // mosaic content is changing, reset its focus
 
-  const label = navItem.dataset.label;
-  if (label === 'Games') return renderGames();
-  return renderMosaic(label);
+  return renderSection(navItem.dataset.label);
+}
+
+/** Renders a section's top-level view: the games list, or a mosaic/General. */
+function renderSection(label) {
+  return label === 'Games' ? renderGames() : renderMosaic(label);
 }
 
 /** Activates (clicks) the currently focused element — Enter key handler. */
@@ -3209,7 +3209,7 @@ function currentRoute() {
 /** Makes the screen match `route` (Back/Forward or an edited hash). */
 async function applyRoute(route) {
   if (!navReady) return;
-  const target = route ?? { section: 'General', id: null };
+  const target = route ?? { section: DEFAULT_SECTION, id: null };
   const cur = currentRoute();
   if (cur && cur.section === target.section && cur.id === target.id) return;
 
@@ -3380,16 +3380,21 @@ async function startRabbitTransition() {
     const navMenu = revealNavMenu();
     await sleep(200);
 
-    let prevItem = null;
+    // The selection follows the typing until it reaches the landing section,
+    // then stays there while the remaining items type in above it.
+    let selectedItem = null;
 
     for (const label of NAV_ORDER) {
-      // Deselect previous item
-      if (prevItem) markNavSelected(prevItem, false);
+      const landed = selectedItem?.dataset.label === DEFAULT_SECTION;
+      if (selectedItem && !landed) markNavSelected(selectedItem, false);
 
       await sleep(100);
 
       const { item, promptSpan, labelSpan } = createNavItem(label);
-      markNavSelected(item, true);  // selected while typing
+      if (!landed) {
+        markNavSelected(item, true);
+        selectedItem = item;
+      }
       navMenu.prepend(item);  // prepend so each new item appears above the previous
 
       // Type "> Label" char by char with cursor
@@ -3412,8 +3417,6 @@ async function startRabbitTransition() {
       // Remove typing cursor after item is done
       cursorChar.remove();
       await sleep(getRandomDelay(config.linePause*0.5, config.variance));
-
-      prevItem = item;
     }
 
     await sleep(200);
@@ -3422,13 +3425,12 @@ async function startRabbitTransition() {
     cleanupSkip();
     skipTyping = false;
 
-    // General was typed last and is already selected — no need to move selection.
-    // Show mosaic with the initially selected category
-    const initialCategory = prevItem.dataset.label;
+    // The landing section is already selected; show its content.
     showMosaic();
-    await renderMosaic(initialCategory);
+    await renderSection(DEFAULT_SECTION);
 
-    enableNav(navMenu);
+    // Baseline for URL sync: a card clicked during the render still gets its URL.
+    enableNav(navMenu, { section: DEFAULT_SECTION, id: null });
 
   } catch (error) {
     console.error('Rabbit transition failed:', error);

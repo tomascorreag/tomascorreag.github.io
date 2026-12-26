@@ -15,6 +15,9 @@ import { createHistorySync } from './historySync.js';
 
 const SECTIONS = ['General', 'Games', '3D Tech', '3D Art'];
 
+/** Where the intro lands, and what a URL without a section means (Back to `/`). */
+export const DEFAULT_SECTION = 'Games';
+
 const slugOf = (section) => section.toLowerCase().replace(/\s+/g, '-');
 const SECTION_BY_SLUG = new Map(SECTIONS.map((s) => [slugOf(s), s]));
 

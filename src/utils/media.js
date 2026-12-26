@@ -279,7 +279,6 @@ export function createMediaElement(relativePath, opts = {}) {
       picture.appendChild(source);
     }
     const img = document.createElement('img');
-    img.src = variants.fallback.url;
     img.alt = alt;
     if (dims) {
       img.width = dims.width;
@@ -292,6 +291,10 @@ export function createMediaElement(relativePath, opts = {}) {
     }
     if (fetchPriority) img.fetchPriority = fetchPriority;
     picture.appendChild(img);
+    // Last, once it's inside the <picture>: WebKit starts loading a non-lazy
+    // img the moment src is set, and outside it would fetch the JPEG fallback
+    // as well as the chosen <source>.
+    img.src = variants.fallback.url;
     return picture;
   }
 

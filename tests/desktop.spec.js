@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { trackErrors, openPiece, nav, tierWidth, keyPrevented } from './helpers.js';
+import { trackErrors, openPiece, nav, tierWidth, keyPrevented, expectIntroPreloadsGames } from './helpers.js';
 
 const ROUTES = ['#general', '#games', '#3d-tech', '#3d-art', '#games/arbo', '#games/paramo',
   '#3d-tech/flesh', '#3d-tech/paint', '#3d-art/ardo', '#3d-art/frenesi'];
@@ -7,7 +7,8 @@ for (const route of ROUTES) {
   test(`route ${route} renders without errors`, async ({ page }) => {
     const errors = trackErrors(page);
     await page.goto(`/${route}`);
-    await expect(page.locator('#mosaic.visible > *').first()).toBeVisible();
+    // On a piece's own link the grid behind it fades out, first cell included.
+    await expect(page.locator('#mosaic.visible > :not(.fading-out)').first()).toBeVisible();
     await page.waitForTimeout(800);
     expect(errors).toEqual([]);
   });
@@ -60,6 +61,17 @@ test('opened image loads a file at least as wide as it is shown', async ({ page 
   await img.click();
   await page.waitForTimeout(600);
   await expect.poll(covers).toBe(true);
+});
+
+// Firefox offset an absolutely positioned cell by its leftover grid `span`.
+for (const route of ['#3d-tech/paint', '#3d-art/ardo']) test(`${route} opens where it was laid out`, async ({ page }) => {
+  await openPiece(page, route);
+  const drift = await page.locator('.detail-active').evaluate((el) => {
+    const grid = document.querySelector('#mosaic');
+    const [a, b] = [el.getBoundingClientRect(), grid.getBoundingClientRect()];
+    return Math.hypot(a.left - b.left - parseFloat(el.style.left), a.top - b.top + grid.scrollTop - parseFloat(el.style.top));
+  });
+  expect(drift).toBeLessThan(1);
 });
 
 test('video piece uses its real aspect before metadata loads', async ({ page }) => {
@@ -182,6 +194,48 @@ test('clicking a game card while Games fades out is ignored', async ({ page }) =
   await expect(page.locator('.mosaic-item').first()).toBeVisible();
   await expect(page.locator('.article-page')).toHaveCount(0);
   await expect(page).toHaveURL(/#3d-art$/);
+});
+
+test('the intro stays on Games while General types in, and Back returns there', async ({ page }) => {
+  test.slow(); // plays the whole intro
+  // Every selection the menu goes through, in order.
+  await page.addInitScript(() => {
+    window.__selected = [];
+    new MutationObserver(() => {
+      const label = document.querySelector('#nav-menu .nav-item.selected')?.dataset.label;
+      if (label && window.__selected.at(-1) !== label) window.__selected.push(label);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
+  await page.goto('/');
+  // The corner click skips typing. The rabbit ignores clicks until it lands;
+  // the one it takes removes the first terminal's text.
+  await expect(async () => {
+    await page.mouse.click(10, 10);
+    const box = await page.locator('.rabbit').boundingBox({ timeout: 500 });
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.locator('#terminal')).not.toContainText('white rabbit', { timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+
+  // Keep clicking to skip the particles, then the typing: both take many
+  // frames, and CI's WebKit draws only a few per second.
+  await expect(async () => {
+    await page.mouse.click(10, 10);
+    await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(nav(page, 'General')).toHaveText('> General');
+  expect(await page.evaluate(() => window.__selected)).toEqual(['3D Tech', '3D Art', 'Games']);
+  await expect(nav(page, 'Games')).toHaveAttribute('aria-current', 'page');
+
+  // The landing entry has no hash, so Back resolves it through the default.
+  await page.locator('.game-card.has-page h2').first().click();
+  await expect(page).toHaveURL(/#games\/.+$/);
+  await page.goBack();
+  await expect(page.locator('#mosaic.visible .game-card').first()).toBeVisible();
+  await expect(nav(page, 'Games')).toHaveClass(/selected/);
+});
+
+test('the intro preloads the Games banners', async ({ page }) => {
+  await expectIntroPreloadsGames(page);
 });
 
 test('?name= is typed literally', async ({ page }) => {

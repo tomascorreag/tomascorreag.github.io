@@ -7,7 +7,7 @@
  * Architecture:
  *   · Quick typewriter intro with a single tap affordance
  *   · Shell = thin top header + scrollable content + bottom tab bar
- *   · Four tabs: About (CV), Tech feed, Art feed, Games feed
+ *   · Four tabs: About (CV), Games feed, Art feed, Tech feed
  *   · Detail sheet slides up, supports swipe navigation + splat viewer
  *
  * Perf principles (mobile-first):
@@ -42,7 +42,8 @@ import { mountMediaCompare } from './utils/galleryZoom.js';
 import { attachVideoControls } from './components/VideoControls.js';
 import { createParallaxBanner } from './components/ParallaxBanner.js';
 import { createLandingBanner } from './components/LandingBanner.js';
-import { parseRoute, findItemIndex, createUrlSync } from './utils/route.js';
+import { DEFAULT_SECTION, parseRoute, findItemIndex, createUrlSync } from './utils/route.js';
+import { preloadGameBanners, whenIdle } from './utils/preloadGames.js';
 
 
 // ---------------------------------------------------------------------------
@@ -103,12 +104,16 @@ let splatSession = 0;
 // ---------------------------------------------------------------------------
 // App state
 // ---------------------------------------------------------------------------
+// Left to right = the desktop menu top to bottom (NAV_ORDER in desktop.js, reversed).
 const TABS = [
   { id: 'General', label: 'About' },
-  { id: '3D Tech', label: 'Tech' },
-  { id: '3D Art',  label: 'Art' },
   { id: 'Games',   label: 'Games' },
+  { id: '3D Art',  label: 'Art' },
+  { id: '3D Tech', label: 'Tech' },
 ];
+
+// `sizes` of a Games feed banner. The preloader must pass the same value.
+const GAME_BANNER_SIZES = '100vw';
 
 let appEl = null;
 let contentEl = null;
@@ -225,13 +230,15 @@ export async function boot() {
     buildShell();
     applyRoute(route);
   } else {
+    // The notice and intro are idle network time; the Games feed comes next.
+    whenIdle(() => preloadGameBanners(GAME_BANNER_SIZES));
     // Hold the intro until the notice is dismissed — its typewriter is
     // CSS-driven and starts on mount, so mounting it under the modal would
     // burn the whole animation behind the backdrop.
     await noticeDone;
     await runIntro();
     buildShell();
-    switchTab('General', { immediate: true });
+    switchTab(DEFAULT_SECTION, { immediate: true });
   }
   // After the opening view is up: its state is the baseline the sync compares
   // against, so a link's own entry is replaced, never pushed.
@@ -259,7 +266,7 @@ function currentRoute() {
  * keeps its URL on load; reached via Back/Forward it's normalised to `#games`.
  */
 function applyRoute(route) {
-  const target = route ?? { section: 'General', id: null };
+  const target = route ?? { section: DEFAULT_SECTION, id: null };
   const idx = findItemIndex(target.section, target.id);
   const sheetMatches = activeSheet
     && activeSheet.categoryId === target.section
@@ -674,9 +681,9 @@ function renderGamesFeed() {
       // contain: the 2:1 banner box can't fit a full-width 1:1 frame (Matrix)
       ? createSpritesheetElement(game.spritesheet, { alt: game.title, className: 'm-game-banner', responsive: true, fit: 'contain' })
       : game.type === 'parallax'
-        ? createParallaxBanner(game.parallax, { alt: game.title, className: 'm-game-banner', sizes: '100vw' })
+        ? createParallaxBanner(game.parallax, { alt: game.title, className: 'm-game-banner', sizes: GAME_BANNER_SIZES })
         : game.type === 'landing'
-        ? createLandingBanner({ still: game.src, alt: game.title, className: 'm-game-banner', sizes: '100vw' })
+        ? createLandingBanner({ still: game.src, alt: game.title, className: 'm-game-banner', sizes: GAME_BANNER_SIZES })
         : game.src
         ? createMediaElement(game.src, { alt: game.title, className: 'm-game-banner', sizes: '100vw' })
         : null;

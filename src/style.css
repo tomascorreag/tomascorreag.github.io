@@ -1390,6 +1390,8 @@
  */
 .mosaic-item.detail-active {
   position: absolute;
+  /* Drop the cell's grid spans: Firefox still offsets an absolute child by them. */
+  grid-area: auto;
   z-index: 1;
   overflow: visible;
   background: transparent;

@@ -280,6 +280,15 @@ div.article-banner {
   opacity: 0.4;
 }
 
+/* `###`: sized between a heading and body text, without the prompt mark, so it
+ * reads as part of the section above it. */
+.article-subheading {
+  font-size: clamp(0.78rem, 1.8vw, 0.96rem);
+  font-weight: 600;
+  margin: 0.5rem 0 0;
+  color: #edfaed;
+}
+
 .article-text {
   font-size: clamp(0.68rem, 1.55vw, 0.82rem);
   font-weight: 200;
